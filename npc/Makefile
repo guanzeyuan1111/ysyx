@@ -40,11 +40,16 @@ $(BIN): $(VSRCS) $(CSRCS) $(NVBOARD_ARCHIVE)
 
 all: default
 
+
 run: $(BIN)
-	$(call git_commit, "sim RTL")
+	
 	@$^
+
+commit:
+	git add .
+	git commit -m "sim RTL"
 
 clean:
 	rm -rf $(BUILD_DIR)
 
-.PHONY: default all clean run
+.PHONY: default all clean run commit
