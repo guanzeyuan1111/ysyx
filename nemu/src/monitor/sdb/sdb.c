@@ -19,10 +19,12 @@
 #include <readline/history.h>
 #include "sdb.h"
 
+
 static int is_batch_mode = false;
 
 void init_regex();
 void init_wp_pool();
+word_t paddr_read(paddr_t addr, int len);
 
 /* We use the `readline' library to provide more flexibility to read from stdin. */
 static char* rl_gets() {
@@ -47,9 +49,50 @@ static int cmd_c(char *args) {
   return 0;
 }
 
+static int cmd_si(char *args) {
+  if (args == NULL) {
+    cpu_exec(1);
+  }
+  else {
+    cpu_exec(atoi(args));
+  }
+  return 0;
+}
 
 static int cmd_q(char *args) {
   return -1;
+}
+
+static int cmd_info(char *args) {
+  if (strcmp(args, "r") == 0) {
+    isa_reg_display();
+  }
+  else if (strcmp(args, "w") == 0) {
+
+  }
+  return 0;
+}
+
+static int cmd_x(char *args) {
+  bool success = false;
+  char *arg1 = strtok(NULL, " ");
+  char *arg2 = strtok(NULL, " ");
+  int N = atoi(arg1);
+  paddr_t EXPR = expr(arg2, &success);
+
+  if (success == true) {
+    for (int i= 0;i < N; i++) {
+      printf("0x%08x\n", paddr_read(EXPR + 4*i, 4));
+    }
+  }
+  return 0;
+}
+
+static int cmd_p(char *args) {
+  bool success;
+  printf("0x%08x\n", expr(args, &success));
+  
+  return 0;
 }
 
 static int cmd_help(char *args);
@@ -64,6 +107,10 @@ static struct {
   { "q", "Exit NEMU", cmd_q },
 
   /* TODO: Add more commands */
+  { "si", "si [N] Execute N instructions in single-step mode, then suspend", cmd_si},
+  { "info", "info SUBCMD Print reg values or print watchpoint", cmd_info},
+  { "x", "x N EXPR Print mem at address EXPR", cmd_x},
+  { "p", "p EXPR Evaluate the value of EXPR", cmd_p},
 
 };
 

@@ -24,7 +24,8 @@ enum {
   TK_NOTYPE = 256, TK_EQ,
 
   /* TODO: Add more token types */
-
+  TK_FLOAT, TK_HEX_INT, TK_OCT_INT, TK_DEC_INT, TK_IDENT, TK_POW
+  
 };
 
 static struct rule {
@@ -37,8 +38,24 @@ static struct rule {
    */
 
   {" +", TK_NOTYPE},    // spaces
-  {"\\+", '+'},         // plus
+  
   {"==", TK_EQ},        // equal
+  {"([0-9]+\\.[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?", TK_FLOAT},
+  {"0[xX][0-9a-fA-F]+", TK_HEX_INT},
+  {"0[0-7]+", TK_OCT_INT},
+  {"[1-9][0-9]*", TK_DEC_INT},
+  {"0", TK_DEC_INT},
+  {"[a-zA-Z_][a-zA-Z0-9_]*", TK_IDENT},
+  {"\\*\\*", TK_POW},
+  {"\\+", '+'},         // plus
+  {"-", '-'},
+  {"\\*", '*'},
+  {"/", '/'},
+  {"%", '%'},
+  {"=", '='},
+  {"\\(", '('},
+  {"\\)", ')'},
+  {",", ','}
 };
 
 #define NR_REGEX ARRLEN(rules)
@@ -74,6 +91,7 @@ static bool make_token(char *e) {
   int position = 0;
   int i;
   regmatch_t pmatch;
+  
 
   nr_token = 0;
 
@@ -83,20 +101,27 @@ static bool make_token(char *e) {
       if (regexec(&re[i], e + position, 1, &pmatch, 0) == 0 && pmatch.rm_so == 0) {
         char *substr_start = e + position;
         int substr_len = pmatch.rm_eo;
-
+        /*
         Log("match rules[%d] = \"%s\" at position %d with len %d: %.*s",
             i, rules[i].regex, position, substr_len, substr_len, substr_start);
-
+        */
         position += substr_len;
 
         /* TODO: Now a new token is recognized with rules[i]. Add codes
          * to record the token in the array `tokens'. For certain types
          * of tokens, some extra actions should be performed.
          */
+        if (substr_len > 31) assert(0);
 
-        switch (rules[i].token_type) {
-          default: TODO();
+        if (rules[i].token_type == TK_NOTYPE) {
+          break;
         }
+
+        Token *tok = &tokens[nr_token];
+        tok->type = rules[i].token_type;
+        strncpy(tok->str, substr_start, substr_len);
+        tok->str[substr_len] = '\0';
+        nr_token++;
 
         break;
       }
@@ -112,14 +137,140 @@ static bool make_token(char *e) {
 }
 
 
+static int match_paren[32];   // -1 表示非括号
+
+bool check_parentheses() {
+    int stack[32];
+    int top = 0;
+    for (int i = 0; i < nr_token; i++) {
+        if (tokens[i].type == '(') {
+            stack[top++] = i;
+        } else if (tokens[i].type == ')') {
+            if (top == 0) return false;
+            int left = stack[--top];
+            match_paren[left] = i;
+            match_paren[i] = left;
+        }
+    }
+    return top == 0;   // 栈为空表示完全匹配
+}
+
+long token_to_int(const Token *tok) {
+  switch (tok->type) {
+    case TK_HEX_INT:
+      return strtol(tok->str, NULL, 16);
+    case TK_OCT_INT:
+      return strtol(tok->str, NULL, 8);
+    case TK_DEC_INT:
+      return atol(tok->str);
+    default: 
+      return 0;
+  }
+}
+
+int find_lowest_op(int p, int q) {
+  int op_pos = -1;
+  int min_priority = 999;
+
+  for (int i = p; i <= q; i++) {
+    int type = tokens[i].type;
+
+    if (type == '(') {
+      i = match_paren[i];
+      continue;
+    }
+
+    int priority = -1;
+    if (type == '+' || type == '-') {
+      if (i == p || tokens[i-1].type == '(' ||
+          tokens[i-1].type == '+' || tokens[i-1].type == '-' ||
+          tokens[i-1].type == '*' || tokens[i-1].type == '/' ||
+          tokens[i-1].type == '%') {
+            continue;
+      }
+      priority = 1;
+    }
+    else if (type == '*' || type == '/' || type == '%') {
+      priority = 2;
+    }
+
+    if (priority != -1 && priority < min_priority) {
+      min_priority = priority;
+      op_pos = i;
+    }
+  }
+  return op_pos;
+}
+
+int eval(int p, int q) {
+  if (p > q) return 0;
+
+  // unary + -
+  if ((tokens[p].type == '+' || tokens[p].type == '-') && p < q) {
+    int op = tokens[p].type;
+    int val = eval(p+1, q);
+    return (op == '-')? -val : val;
+  }
+
+  // parentheses
+  if (tokens[p].type == '(' && match_paren[p] == q) {
+    return eval(p+1, q-1);
+  }
+
+  int op_pos = find_lowest_op(p, q);
+  if (op_pos != -1) {
+    int left = eval(p, op_pos -1);
+    int right = eval(op_pos + 1, q);
+    int op = tokens[op_pos].type;
+    switch (op) {
+      case '+':
+        return left + right;
+      case '-':
+        return left - right;
+      case '*':
+        return left * right;
+      case '/':
+        if (right == 0) {
+          fprintf(stderr, "Divided by 0\n");
+          return 0;
+        }
+        return left / right;
+      case '%':
+        if (right == 0) {
+          fprintf(stderr, "Modulo by 0\n");
+          return 0;
+        }
+        return left % right;
+      default: return 0;
+    }
+  }
+
+  // single token 
+  if (p == q) {
+    if (tokens[p].type == TK_HEX_INT || tokens[p].type == TK_DEC_INT || tokens[p].type == TK_OCT_INT)
+      return token_to_int(&tokens[p]);
+    fprintf(stderr, "Unexpected token: %s\n", tokens[p].str);
+    return 0;
+  }
+
+  fprintf(stderr, "Syntax error\n");
+  return 0;
+}
+
+
 word_t expr(char *e, bool *success) {
   if (!make_token(e)) {
     *success = false;
     return 0;
   }
 
-  /* TODO: Insert codes to evaluate the expression. */
-  TODO();
+  
+  if (!check_parentheses()) {
+    *success = false;
+    fprintf(stderr, "Unmatched parentheses\n");
+    return 0;
+  }
 
-  return 0;
+  *success = true;
+  return eval(0, nr_token - 1);
 }
