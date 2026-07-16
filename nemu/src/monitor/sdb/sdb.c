@@ -17,7 +17,7 @@
 #include <cpu/cpu.h>
 #include <readline/readline.h>
 #include <readline/history.h>
-#include "sdb.h"
+#include "watchpoint.h"
 
 
 static int is_batch_mode = false;
@@ -68,7 +68,7 @@ static int cmd_info(char *args) {
     isa_reg_display();
   }
   else if (strcmp(args, "w") == 0) {
-
+    print_watchpoint();
   }
   return 0;
 }
@@ -90,8 +90,29 @@ static int cmd_x(char *args) {
 
 static int cmd_p(char *args) {
   bool success;
-  printf("0x%08x\n", expr(args, &success));
+  word_t val = expr(args, &success);
+  if (success) {
+    printf("0x%08x\n", val);
+  }
   
+  return 0;
+}
+
+static int cmd_w(char *args) {
+  WP *wp = new_wp();
+  strncpy(wp->expr, args, 101);
+  bool success;
+  wp->old_val = expr(args, &success);
+  return 0;
+}
+
+static int cmd_d(char *args) {
+  if (args == NULL) {
+    printf("Usage: d <watchpoint_number>\n");
+    return 0;
+  }
+  int N = atoi(args);
+  delete_wp(N);
   return 0;
 }
 
@@ -111,6 +132,8 @@ static struct {
   { "info", "info SUBCMD Print reg values or print watchpoint", cmd_info},
   { "x", "x N EXPR Print mem at address EXPR", cmd_x},
   { "p", "p EXPR Evaluate the value of EXPR", cmd_p},
+  { "w", "w EXPR Set a watchpoint", cmd_w},
+  { "d", "d N Delete a specific watchpoint", cmd_d},
 
 };
 

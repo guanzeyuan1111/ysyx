@@ -19,12 +19,14 @@
  * Type 'man regex' for more information about POSIX regex functions.
  */
 #include <regex.h>
+word_t paddr_read(paddr_t addr, int len);
 
 enum {
   TK_NOTYPE = 256, TK_EQ,
 
   /* TODO: Add more token types */
-  TK_FLOAT, TK_HEX_INT, TK_OCT_INT, TK_DEC_INT, TK_IDENT, TK_POW
+  TK_FLOAT, TK_HEX_INT, TK_OCT_INT, TK_DEC_INT, TK_IDENT, TK_POW,
+  TK_NEQ, TK_AND, TK_REG
   
 };
 
@@ -40,11 +42,14 @@ static struct rule {
   {" +", TK_NOTYPE},    // spaces
   
   {"==", TK_EQ},        // equal
+  {"!=", TK_NEQ},
+  {"&&", TK_AND},
   {"([0-9]+\\.[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?", TK_FLOAT},
   {"0[xX][0-9a-fA-F]+", TK_HEX_INT},
   {"0[0-7]+", TK_OCT_INT},
   {"[1-9][0-9]*", TK_DEC_INT},
   {"0", TK_DEC_INT},
+  {"\\$[a-zA-Z0-9_]+", TK_REG},
   {"[a-zA-Z_][a-zA-Z0-9_]*", TK_IDENT},
   {"\\*\\*", TK_POW},
   {"\\+", '+'},         // plus
@@ -180,19 +185,28 @@ int find_lowest_op(int p, int q) {
       continue;
     }
 
-    int priority = -1;
-    if (type == '+' || type == '-') {
+    // ============ 一元检测（新增 *）============
+    if (type == '+' || type == '-' || type == '*') {
       if (i == p || tokens[i-1].type == '(' ||
           tokens[i-1].type == '+' || tokens[i-1].type == '-' ||
           tokens[i-1].type == '*' || tokens[i-1].type == '/' ||
-          tokens[i-1].type == '%') {
-            continue;
+          tokens[i-1].type == '%' ||
+          tokens[i-1].type == TK_EQ || tokens[i-1].type == TK_NEQ ||
+          tokens[i-1].type == TK_AND) {
+        continue;   // 一元运算符，不作为二元运算符参与优先级比较
       }
+    }
+
+    int priority = -1;
+
+    if (type == TK_AND)                    // 新增：优先级最低
+      priority = 0;
+    else if (type == TK_EQ || type == TK_NEQ)  // 新增：等于/不等于
       priority = 1;
-    }
-    else if (type == '*' || type == '/' || type == '%') {
+    else if (type == '+' || type == '-')
       priority = 2;
-    }
+    else if (type == '*' || type == '/' || type == '%')
+      priority = 3;
 
     if (priority != -1 && priority < min_priority) {
       min_priority = priority;
@@ -205,50 +219,65 @@ int find_lowest_op(int p, int q) {
 int eval(int p, int q) {
   if (p > q) return 0;
 
-  // unary + -
+  
+  if (tokens[p].type == '*' && p < q) {
+    paddr_t addr = eval(p+1, q);
+    return paddr_read(addr, 4);
+  }
+
+  // 一元 + -
   if ((tokens[p].type == '+' || tokens[p].type == '-') && p < q) {
     int op = tokens[p].type;
     int val = eval(p+1, q);
-    return (op == '-')? -val : val;
+    return (op == '-') ? -val : val;
   }
 
-  // parentheses
+  // 括号
   if (tokens[p].type == '(' && match_paren[p] == q) {
     return eval(p+1, q-1);
   }
 
+  // 二元运算符
   int op_pos = find_lowest_op(p, q);
   if (op_pos != -1) {
-    int left = eval(p, op_pos -1);
+    int left  = eval(p, op_pos - 1);
     int right = eval(op_pos + 1, q);
-    int op = tokens[op_pos].type;
+    int op    = tokens[op_pos].type;
     switch (op) {
-      case '+':
-        return left + right;
-      case '-':
-        return left - right;
-      case '*':
-        return left * right;
+      case '+':   return left + right;
+      case '-':   return left - right;
+      case '*':   return left * right;
       case '/':
-        if (right == 0) {
-          fprintf(stderr, "Divided by 0\n");
-          return 0;
-        }
+        if (right == 0) { fprintf(stderr, "Divided by 0\n"); return 0; }
         return left / right;
       case '%':
-        if (right == 0) {
-          fprintf(stderr, "Modulo by 0\n");
-          return 0;
-        }
+        if (right == 0) { fprintf(stderr, "Modulo by 0\n"); return 0; }
         return left % right;
-      default: return 0;
+      case TK_EQ:  return left == right;    
+      case TK_NEQ: return left != right;    
+      case TK_AND: return left && right;    
+      default:     return 0;
     }
   }
 
-  // single token 
+  
   if (p == q) {
-    if (tokens[p].type == TK_HEX_INT || tokens[p].type == TK_DEC_INT || tokens[p].type == TK_OCT_INT)
+    if (tokens[p].type == TK_HEX_INT ||
+        tokens[p].type == TK_DEC_INT ||
+        tokens[p].type == TK_OCT_INT)
       return token_to_int(&tokens[p]);
+
+    
+    if (tokens[p].type == TK_REG) {
+      bool success = false;
+      // 去掉前缀 '$'：如 "$ra" → "ra"
+      word_t val = isa_reg_str2val(tokens[p].str + 1, &success);
+      if (!success) {
+        fprintf(stderr, "Unknown register: %s\n", tokens[p].str);
+      }
+      return val;
+    }
+
     fprintf(stderr, "Unexpected token: %s\n", tokens[p].str);
     return 0;
   }

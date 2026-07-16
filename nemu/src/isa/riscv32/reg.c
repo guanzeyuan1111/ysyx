@@ -33,5 +33,24 @@ void isa_reg_display() {
 }
 
 word_t isa_reg_str2val(const char *s, bool *success) {
+  for (int i = 0; i < 32; i++) {
+    if (strcmp(s, regs[i]) == 0) {
+      *success = true;
+      return cpu.gpr[i];
+    }
+  }
+
+  // PC 也常用作表达式中的寄存器
+  if (strcmp(s, "pc") == 0) {
+    *success = true;
+    return cpu.pc;
+  }
+
+  if (strcmp(s, "0") == 0) {
+    *success = true;
+    return 0;
+  }
+
+  *success = false;
   return 0;
 }

@@ -126,6 +126,14 @@ endmenu
 
 menu "Testing and Debugging"
 
+config WATCHPOINT
+  bool "Enable watchpoint"
+  default n
+  help
+    Enable watchpoint support. When enabled, NEMU will check
+    all watchpoints after each instruction, and pause execution
+    when the value of a watched expression changes.
+    Note that this will reduce the performance of NEMU.
 
 config TRACE
   bool "Enable tracer"
