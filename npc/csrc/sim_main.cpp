@@ -8,16 +8,21 @@
 #include <cstring>
 
 #define PMEM_SIZE (512 * 1024)
+#define BASE_ADDR 0x80000000u
 
 static uint8_t pmem[PMEM_SIZE];
 static bool ebreak_flag = false;
+static uint32_t halt_a0 = 0;
+static uint32_t halt_pc = 0;
 
-extern "C" void ebreak() {
+extern "C" void ebreak(int a0, int pc) {
+  halt_a0 = (uint32_t)a0;
+  halt_pc = (uint32_t)pc;
   ebreak_flag = true;
 }
 
 extern "C" int pmem_read(int raddr) {
-  uint32_t addr = (uint32_t)raddr & ~0x3u;
+  uint32_t addr = ((uint32_t)raddr - BASE_ADDR) & ~0x3u;
   if (addr + 3 >= PMEM_SIZE) return 0;
   uint32_t data;
   memcpy(&data, pmem + addr, 4);
@@ -25,7 +30,7 @@ extern "C" int pmem_read(int raddr) {
 }
 
 extern "C" void pmem_write(int waddr, int wdata, char wmask) {
-  uint32_t addr = (uint32_t)waddr & ~0x3u;
+  uint32_t addr = ((uint32_t)waddr - BASE_ADDR) & ~0x3u;
   if (addr + 3 >= PMEM_SIZE) return;
   for (int i = 0; i < 4; i++) {
     if (wmask & (1 << i)) {
@@ -35,20 +40,14 @@ extern "C" void pmem_write(int waddr, int wdata, char wmask) {
 }
 
 static void load_inst(const char *filename) {
-  FILE *f = fopen(filename, "r");
+  FILE *f = fopen(filename, "rb");
   if (!f) {
     fprintf(stderr, "Warning: cannot open %s\n", filename);
     return;
   }
-  uint32_t addr = 0;
-  uint32_t instr;
-  while (fscanf(f, "%x", &instr) == 1) {
-    if (addr + 3 >= PMEM_SIZE) break;
-    memcpy(pmem + addr, &instr, 4);
-    addr += 4;
-  }
+  size_t n = fread(pmem, 1, PMEM_SIZE, f);
   fclose(f);
-  printf("Loaded instructions from %s (%u bytes)\n", filename, addr);
+  printf("Loaded %zu bytes from %s\n", n, filename);
 }
 
 int main(int argc, char **argv) {
@@ -63,7 +62,7 @@ int main(int argc, char **argv) {
     }
   }
   if (!prog_path) {
-    fprintf(stderr, "Usage: %s <program.hex>\n", argv[0]);
+    fprintf(stderr, "Usage: %s <program.bin>\n", argv[0]);
     return 1;
   }
 
@@ -87,7 +86,7 @@ int main(int argc, char **argv) {
   top->rst = 0;
 
   uint64_t cycle = 0;
-  while (!ebreak_flag && cycle < 2000) {
+  while (!ebreak_flag) {
     contextp->timeInc(1);
     top->clk = 0; top->eval(); tfp->dump(contextp->time());
     contextp->timeInc(1);
@@ -95,7 +94,9 @@ int main(int argc, char **argv) {
     cycle++;
   }
 
-  printf("Simulation finished at cycle %lu. Waveform saved to sim.fst\n", cycle);
+  printf("\033[33mnpc: %s\033[0m at pc = 0x%08x\n",
+    halt_a0 == 0 ? "\033[32mHIT GOOD TRAP\033[0m" : "\033[31mHIT BAD TRAP\033[0m",
+    halt_pc);
 
   tfp->close();
   delete tfp;

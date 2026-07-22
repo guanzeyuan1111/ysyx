@@ -29,10 +29,10 @@ $(BIN): $(VSRCS) $(CSRCS)
 
 all: default
 
-# make run PROG=path/to/your.hex
+# make run PROG=path/to/your.bin
 run: $(BIN)
 ifndef PROG
-	$(error PROG is not set. Usage: make run PROG=path/to/your.hex)
+	$(error PROG is not set. Usage: make run PROG=path/to/your.bin)
 endif
 	@$^ $(PROG)
 

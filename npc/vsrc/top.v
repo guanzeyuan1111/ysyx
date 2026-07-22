@@ -2,7 +2,7 @@ module top (
   input  clk,
   input  rst
 );
-  import "DPI-C" function void ebreak();
+  import "DPI-C" function void ebreak(input int a0, input int pc);
 
   wire [31:0] instruction, pc, next_pc;
   wire  [3:0] rs1_addr, rs2_addr, rd_addr;
@@ -16,6 +16,7 @@ module top (
   wire [31:0] reg_wdata;
   wire  [3:0] reg_waddr;
   wire        reg_wen;
+  wire [31:0] a0;
 
   IFU ifu (
     .clk(clk),
@@ -36,7 +37,8 @@ module top (
     .raddr1(rs1_addr),
     .raddr2(rs2_addr),
     .rdata1(rs1_data),
-    .rdata2(rs2_data)
+    .rdata2(rs2_data),
+    .a0(a0)
   );
 
   IDU idu (
@@ -95,6 +97,6 @@ module top (
   );
 
   always @(*) begin
-    if (is_ebreak) ebreak();
+    if (is_ebreak) ebreak(a0, pc);
   end
 endmodule
