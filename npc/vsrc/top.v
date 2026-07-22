@@ -2,6 +2,8 @@ module top (
   input  clk,
   input  rst
 );
+  import "DPI-C" function void ebreak();
+
   wire [31:0] instruction, pc, next_pc;
   wire  [3:0] rs1_addr, rs2_addr, rd_addr;
   wire [31:0] rs1_data, rs2_data;
@@ -9,7 +11,7 @@ module top (
   wire [31:0] imm;
   wire        reg_write, alu_op, alu_src_b;
   wire        mem_read, mem_write, mem_byte, mem_unsigned;
-  wire        wb_sel, jump;
+  wire        wb_sel, jump, is_ebreak;
   wire [31:0] alu_result, mem_rdata;
   wire [31:0] reg_wdata;
   wire  [3:0] reg_waddr;
@@ -55,7 +57,8 @@ module top (
     .mem_byte(mem_byte),
     .mem_unsigned(mem_unsigned),
     .wb_sel(wb_sel),
-    .jump(jump)
+    .jump(jump),
+    .ebreak(is_ebreak)
   );
 
   EXU exu (
@@ -90,4 +93,8 @@ module top (
     .reg_wen(reg_wen),
     .next_pc(next_pc)
   );
+
+  always @(*) begin
+    if (is_ebreak) ebreak();
+  end
 endmodule

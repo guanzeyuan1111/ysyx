@@ -16,7 +16,8 @@ module IDU (
   output        mem_byte,
   output        mem_unsigned,
   output        wb_sel,
-  output        jump
+  output        jump,
+  output        ebreak
 );
   wire [6:0] opcode = instruction[6:0];
   wire [2:0] funct3 = instruction[14:12];
@@ -49,7 +50,8 @@ module IDU (
   wire is_lbu  = (opcode == 7'b0000011) && (funct3 == 3'b100);
   wire is_sw   = (opcode == 7'b0100011) && (funct3 == 3'b010);
   wire is_sb   = (opcode == 7'b0100011) && (funct3 == 3'b000);
-  wire is_jalr = (opcode == 7'b1100111) && (funct3 == 3'b000);
+  wire is_jalr  = (opcode == 7'b1100111) && (funct3 == 3'b000);
+  wire is_ebreak = (opcode == 7'b1110011) && (funct3 == 3'b000) && (instruction[31:20] == 12'h001);
 
   assign reg_write   = is_add || is_addi || is_lui || is_lw || is_lbu || is_jalr;
   assign alu_op      = is_lui;
@@ -60,4 +62,5 @@ module IDU (
   assign mem_unsigned = is_lbu;
   assign wb_sel      = is_lw || is_lbu;
   assign jump        = is_jalr;
+  assign ebreak      = is_ebreak;
 endmodule

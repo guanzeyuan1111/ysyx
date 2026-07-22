@@ -17,7 +17,7 @@ module IFU (
 
   always @(posedge clk) begin
     if (rst)
-      pc_reg <= 32'h0;
+      pc_reg <= 32'h80000000;
     else
       pc_reg <= next_pc;
   end

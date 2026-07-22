@@ -7,9 +7,14 @@
 #include <cstdlib>
 #include <cstring>
 
-#define PMEM_SIZE (128 * 1024)
+#define PMEM_SIZE (512 * 1024)
 
 static uint8_t pmem[PMEM_SIZE];
+static bool ebreak_flag = false;
+
+extern "C" void ebreak() {
+  ebreak_flag = true;
+}
 
 extern "C" int pmem_read(int raddr) {
   uint32_t addr = (uint32_t)raddr & ~0x3u;
@@ -81,15 +86,16 @@ int main(int argc, char **argv) {
   }
   top->rst = 0;
 
-  const int sim_cycles = 1000;
-  for (int i = 0; i < sim_cycles; i++) {
+  uint64_t cycle = 0;
+  while (!ebreak_flag && cycle < 2000) {
     contextp->timeInc(1);
     top->clk = 0; top->eval(); tfp->dump(contextp->time());
     contextp->timeInc(1);
     top->clk = 1; top->eval(); tfp->dump(contextp->time());
+    cycle++;
   }
 
-  printf("Simulation finished. Waveform saved to sim.fst\n");
+  printf("Simulation finished at cycle %lu. Waveform saved to sim.fst\n", cycle);
 
   tfp->close();
   delete tfp;
