@@ -159,7 +159,18 @@ config ITRACE_COND
   string "Only trace instructions when the condition is true"
   default "true"
 
+config DTRACE
+  bool "Enable device tracer"
+  default n
+  help
+    Enable device trace. When enabled, NEMU will print all
+    device access (read/write) to the log file.
 
+config DTRACE_COND
+  depends on DTRACE
+  string "Only trace devices when the condition is true"
+  default "true"
+  
 config DIFFTEST
   depends on TARGET_NATIVE_ELF
   bool "Enable differential testing"
