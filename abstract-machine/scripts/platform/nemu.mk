@@ -13,6 +13,7 @@ LDSCRIPTS += $(AM_HOME)/scripts/linker.ld
 LDFLAGS   += --defsym=_pmem_start=0x80000000 --defsym=_entry_offset=0x0
 LDFLAGS   += --gc-sections -e _start
 NEMUFLAGS += -l $(shell dirname $(IMAGE).elf)/nemu-log.txt
+NEMUFLAGS += --elf=$(IMAGE).elf
 NEMUFLAGS-$(if $(filter 0,$(BATCH)),n,y) += -b          # make ARCH=$ISA-nemu ALL=xxx run BATCH=0
 NEMUFLAGS += $(NEMUFLAGS-y)
 

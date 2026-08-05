@@ -184,6 +184,16 @@ config MTRACE_COND
   string "Only trace memory accesses when the condition is true"
   default "true"
 
+config FTRACE
+  depends on TRACE && TARGET_NATIVE_ELF
+  bool "Enable function tracer"
+  default n
+  help
+    Enable function trace. When enabled, NEMU will print function
+    call and return to the terminal (or log file).
+    Note that this will reduce the performance of NEMU.
+
+
 config DIFFTEST
   depends on TARGET_NATIVE_ELF
   bool "Enable differential testing"
