@@ -12,6 +12,8 @@ module RegisterFile #(
   output [DATA_WIDTH-1:0] rdata2,
   output [DATA_WIDTH-1:0] a0
 );
+  import "DPI-C" function void set_gpr(input int index, input int value);
+
   localparam NUM_REGS = 1 << ADDR_WIDTH;
   reg [DATA_WIDTH-1:0] rf [0:NUM_REGS-1];
 
@@ -20,7 +22,9 @@ module RegisterFile #(
   assign a0     = rf[4'd10];
 
   always @(posedge clk) begin
-    if (wen && (waddr != {ADDR_WIDTH{1'b0}}))
+    if (wen && (waddr != {ADDR_WIDTH{1'b0}})) begin
       rf[waddr] <= wdata;
+      set_gpr(32'(waddr), wdata);
+    end
   end
 endmodule

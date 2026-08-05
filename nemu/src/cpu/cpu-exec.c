@@ -25,6 +25,10 @@
  * You can modify this value as you want.
  */
 #define MAX_INST_TO_PRINT 10
+#define MAX_RINGBUF 20
+
+static char iringbuf[MAX_RINGBUF][128];
+static int ringbuf_index = 0;
 
 CPU_state cpu = {};
 uint64_t g_nr_guest_inst = 0;
@@ -77,6 +81,8 @@ static void execute(uint64_t n) {
   Decode s;
   for (;n > 0; n --) {
     exec_once(&s, cpu.pc);
+    IFDEF(CONFIG_ITRACE, strcpy(iringbuf[ringbuf_index], s.logbuf));
+    IFDEF(CONFIG_ITRACE, ringbuf_index = (ringbuf_index + 1) % MAX_RINGBUF);
     g_nr_guest_inst ++;
     trace_and_difftest(&s, cpu.pc);
     if (nemu_state.state != NEMU_RUNNING) break;
@@ -91,6 +97,17 @@ static void statistic() {
   Log("total guest instructions = " NUMBERIC_FMT, g_nr_guest_inst);
   if (g_timer > 0) Log("simulation frequency = " NUMBERIC_FMT " inst/s", g_nr_guest_inst * 1000000 / g_timer);
   else Log("Finish running in less than 1 us and can not calculate the simulation frequency");
+}
+
+void dump() {
+  if (nemu_state.state == NEMU_ABORT ||
+    (nemu_state.state == NEMU_END && nemu_state.halt_ret != 0)) {
+    int j = ringbuf_index;
+    for (int i = 0; i < MAX_RINGBUF; i++) {
+      printf("%s\n", iringbuf[j]);
+      j = (j + 1) % MAX_RINGBUF;
+    }
+  }
 }
 
 void assert_fail_msg() {
@@ -114,6 +131,8 @@ void cpu_exec(uint64_t n) {
 
   uint64_t timer_end = get_time();
   g_timer += timer_end - timer_start;
+
+  IFDEF(CONFIG_ITRACE, dump());
 
   switch (nemu_state.state) {
     case NEMU_RUNNING: nemu_state.state = NEMU_STOP; break;
