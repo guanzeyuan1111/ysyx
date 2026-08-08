@@ -17,8 +17,8 @@ static char *utoa_dec(char *p, unsigned int val) {
 }
 
 
-static char *utoa_hex(char *p, unsigned int val) {
-  char buf[8];               
+static char *utoa_hex(char *p, uintptr_t val) {
+  char buf[17];                // 64 位指针最多 16 个十六进制位 + '\0'
   int i = 0;
   do {
     int d = val & 0xf;
