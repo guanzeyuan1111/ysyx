@@ -6,17 +6,32 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <sys/time.h>
 
 #include "sdb.h"
 
 #define PMEM_SIZE (512 * 1024)
 #define BASE_ADDR 0x80000000u
+#define SERIAL_ADDR 0x10000000u
+#define RTC_ADDR    0x10000010u
 
 static uint8_t pmem[PMEM_SIZE];
 bool ebreak_flag = false;
 static uint32_t halt_a0 = 0;
 static uint32_t halt_pc = 0;
 static uint32_t gpr[16] = {0};
+static uint64_t boot_time = 0;
+
+static void serial_putc(char ch) {
+  fputc(ch, stderr);
+  fflush(stderr);
+}
+
+static uint64_t get_time() {
+  struct timeval now;
+  gettimeofday(&now, NULL);
+  return (uint64_t)now.tv_sec * 1000000 + now.tv_usec - boot_time;
+}
 
 extern "C" void ebreak(int a0, int pc) {
   halt_a0 = (uint32_t)a0;
@@ -29,7 +44,10 @@ extern "C" void set_gpr(int index, int value) {
 }
 
 extern "C" int pmem_read(int raddr) {
-  uint32_t addr = ((uint32_t)raddr - BASE_ADDR) & ~0x3u;
+  uint32_t addr = (uint32_t)raddr;
+  if (addr == RTC_ADDR)     return (int)(uint32_t)get_time();
+  if (addr == RTC_ADDR + 4) return (int)(uint32_t)(get_time() >> 32);
+  addr = (addr - BASE_ADDR) & ~0x3u;
   if (addr + 3 >= PMEM_SIZE) return 0;
   uint32_t data;
   memcpy(&data, pmem + addr, 4);
@@ -37,7 +55,12 @@ extern "C" int pmem_read(int raddr) {
 }
 
 extern "C" void pmem_write(int waddr, int wdata, char wmask) {
-  uint32_t addr = ((uint32_t)waddr - BASE_ADDR) & ~0x3u;
+  uint32_t addr = (uint32_t)waddr;
+  if (addr == SERIAL_ADDR) {
+    serial_putc((char)wdata);
+    return;
+  }
+  addr = (addr - BASE_ADDR) & ~0x3u;
   if (addr + 3 >= PMEM_SIZE) return;
   for (int i = 0; i < 4; i++) {
     if (wmask & (1 << i)) {
@@ -105,6 +128,10 @@ int main(int argc, char **argv) {
   tfp->open("sim.fst");
 
   load_inst(prog_path);
+
+  struct timeval now;
+  gettimeofday(&now, NULL);
+  boot_time = (uint64_t)now.tv_sec * 1000000 + now.tv_usec;
 
   top->rst = 1;
   top->clk = 0;
