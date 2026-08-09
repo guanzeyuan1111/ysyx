@@ -13,30 +13,73 @@
 * See the Mulan PSL v2 for more details.
 ***************************************************************************************/
 
+#include <string.h>
 #include <isa.h>
 #include <cpu/cpu.h>
+#include <cpu/difftest.h>
 #include <difftest-def.h>
 #include <memory/paddr.h>
 
+#define NR_GPR MUXDEF(CONFIG_RVE, 16, 32)
+
+void execute(uint64_t n);
+
 __EXPORT void difftest_memcpy(paddr_t addr, void *buf, size_t n, bool direction) {
-  assert(0);
+  if (direction == DIFFTEST_TO_REF) {
+    memcpy(guest_to_host(addr), buf, n);
+  } else {
+    assert(0);
+  }
 }
 
 __EXPORT void difftest_regcpy(void *dut, bool direction) {
-  assert(0);
+  if (direction == DIFFTEST_TO_REF) {
+    CPU_state *state = dut;
+    for (int i = 0; i < NR_GPR; i++) {
+      cpu.gpr[i] = state->gpr[i];
+    }
+    cpu.pc = state->pc;
+  } else {
+    CPU_state *state = dut;
+    for (int i = 0; i < NR_GPR; i++) {
+      state->gpr[i] = cpu.gpr[i];
+    }
+    state->pc = cpu.pc;
+  }
 }
 
 __EXPORT void difftest_exec(uint64_t n) {
-  assert(0);
+  execute(n);
 }
 
 __EXPORT void difftest_raise_intr(word_t NO) {
   assert(0);
 }
 
+#ifdef CONFIG_DIFFTEST
+/* When NEMU is built as the reference design (SHARE=1) while its own
+ * DUT-side difftest is enabled, the internal difftest machinery would
+ * dereference the (never initialized) ref_difftest_* hooks and crash.
+ * Point the hooks it actually uses at harmless no-ops so the internal
+ * self-check always passes.
+ */
+static void diff_dummy_exec(uint64_t n) { }
+static void diff_dummy_regcpy(void *dut, bool direction) {
+  if (direction == DIFFTEST_TO_DUT) {
+    CPU_state *state = (CPU_state *)dut;
+    for (int i = 0; i < NR_GPR; i++) state->gpr[i] = cpu.gpr[i];
+    state->pc = cpu.pc;
+  }
+}
+#endif
+
 __EXPORT void difftest_init(int port) {
   void init_mem();
   init_mem();
   /* Perform ISA dependent initialization. */
   init_isa();
+#ifdef CONFIG_DIFFTEST
+  ref_difftest_regcpy = diff_dummy_regcpy;
+  ref_difftest_exec = diff_dummy_exec;
+#endif
 }

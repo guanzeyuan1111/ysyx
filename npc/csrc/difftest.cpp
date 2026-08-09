@@ -1,0 +1,177 @@
+#include <cstdio>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <dlfcn.h>
+
+#include "difftest.h"
+
+#define PMEM_BASE 0x80000000u
+#define PMEM_SIZE (512 * 1024u)
+
+extern uint32_t gpr[16];
+extern bool ebreak_flag;
+
+static void (*ref_difftest_memcpy)(uint32_t addr, void *buf, size_t n, bool direction);
+static void (*ref_difftest_regcpy)(void *dut, bool direction);
+static void (*ref_difftest_exec)(uint64_t n);
+static void (*ref_difftest_raise_intr)(uint64_t NO);
+static void (*ref_difftest_init)(int port);
+
+static bool difftest_on = false;
+static bool fail = false;
+static uint32_t fail_pc = 0;
+static bool first_step = true;
+static bool pending_skip = false;
+
+static const char *reg_names[32] = {
+  "x0", "ra", "sp", "gp", "tp", "t0", "t1", "t2",
+  "s0", "s1", "a0", "a1", "a2", "a3", "a4", "a5",
+  "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23",
+  "x24", "x25", "x26", "x27", "x28", "x29", "x30", "x31"
+};
+
+bool difftest_failed(void) { return fail; }
+uint32_t difftest_fail_pc(void) { return fail_pc; }
+
+static void difftest_skip(uint32_t pc) {
+  diff_cpu_state dut = {};
+  for (int i = 0; i < 16; i++) dut.gpr[i] = gpr[i];
+  dut.pc = pc;
+  ref_difftest_regcpy(&dut, DIFFTEST_TO_REF);
+}
+
+/* Decode a load/store's effective address from the raw instruction.
+ * DUT only supports lw/lbu/sw/sb, all rs1 + imm addressing. */
+static bool inst_data_addr(uint32_t inst, uint32_t *addr_out) {
+  uint32_t opcode = inst & 0x7f;
+  uint32_t rs1 = (inst >> 15) & 0x1f;
+  uint32_t rs1_val = (rs1 < 16) ? gpr[rs1] : 0;
+  if (opcode == 0x03) {  /* load: I-type */
+    int32_t imm = (int32_t)(inst & 0xfff);
+    if (imm & 0x800) imm |= ~0xfff;
+    *addr_out = rs1_val + (uint32_t)imm;
+    return true;
+  }
+  if (opcode == 0x23) {  /* store: S-type */
+    int32_t imm = (int32_t)(((inst >> 7) & 0x1f) | ((inst >> 25) << 5));
+    if (imm & 0x800) imm |= ~0xfff;
+    *addr_out = rs1_val + (uint32_t)imm;
+    return true;
+  }
+  return false;
+}
+
+bool difftest_init(uint8_t *img, long img_size) {
+  const char *nemu_home = getenv("NEMU_HOME");
+  if (nemu_home == NULL) {
+    fprintf(stderr, "difftest: NEMU_HOME is not set, difftest disabled\n");
+    return false;
+  }
+  char path[512];
+  snprintf(path, sizeof(path), "%s/build/riscv32-nemu-interpreter-so", nemu_home);
+  void *handle = dlopen(path, RTLD_LAZY);
+  if (handle == NULL) {
+    fprintf(stderr, "difftest: cannot open %s (%s), difftest disabled\n", path, dlerror());
+    return false;
+  }
+
+  ref_difftest_memcpy = (void (*)(uint32_t, void *, size_t, bool))dlsym(handle, "difftest_memcpy");
+  ref_difftest_regcpy = (void (*)(void *, bool))dlsym(handle, "difftest_regcpy");
+  ref_difftest_exec   = (void (*)(uint64_t))dlsym(handle, "difftest_exec");
+  ref_difftest_raise_intr = (void (*)(uint64_t))dlsym(handle, "difftest_raise_intr");
+  ref_difftest_init   = (void (*)(int))dlsym(handle, "difftest_init");
+  if (ref_difftest_memcpy == NULL || ref_difftest_regcpy == NULL ||
+      ref_difftest_exec == NULL || ref_difftest_raise_intr == NULL ||
+      ref_difftest_init == NULL) {
+    fprintf(stderr, "difftest: cannot find API in %s, difftest disabled\n", path);
+    return false;
+  }
+
+  ref_difftest_init(0);
+  ref_difftest_memcpy(PMEM_BASE, img, img_size, DIFFTEST_TO_REF);
+
+  diff_cpu_state init = {};
+  init.pc = PMEM_BASE;
+  ref_difftest_regcpy(&init, DIFFTEST_TO_REF);
+
+  difftest_on = true;
+  printf("difftest: REF = %s\n", path);
+  return true;
+}
+
+void difftest_step(uint32_t pc, uint32_t inst) {
+  if (!difftest_on) return;
+
+  /* The first callback fires when reset is released, before any
+   * instruction has executed; REF is already at the same initial state,
+   * just resync it. */
+  if (first_step) {
+    first_step = false;
+    difftest_skip(pc);
+    return;
+  }
+
+  /* The previous instruction was skipped (MMIO/out-of-bounds access):
+   * its effects are only fully visible in DUT's registers now (e.g. a
+   * load result written at this cycle's edge), so resync REF here. */
+  if (pending_skip) {
+    pending_skip = false;
+    difftest_skip(pc);
+    return;
+  }
+
+  /* ebreak: DUT halts here, REF must not execute it. */
+  if ((inst & 0x7f) == 0x73 && ((inst >> 7) & 0x1f) == 0 &&
+      ((inst >> 20) & 0xfff) == 1) {
+    return;
+  }
+
+  /* This instruction accesses data outside pmem (MMIO or out-of-bounds):
+   * REF would assert on it, defer a resync to the next callback. */
+  uint32_t maddr;
+  if (inst_data_addr(inst, &maddr) &&
+      (maddr < PMEM_BASE || maddr >= PMEM_BASE + PMEM_SIZE)) {
+    pending_skip = true;
+    return;
+  }
+
+  ref_difftest_exec(1);
+
+  static diff_cpu_state ref_state;
+  ref_difftest_regcpy(&ref_state, DIFFTEST_TO_DUT);
+
+  bool mismatch = false;
+  for (int i = 0; i < 16; i++) {
+    if (ref_state.gpr[i] != gpr[i]) {
+      printf("difftest: %s is different after instruction at pc = 0x%08x\n",
+          reg_names[i], pc);
+      printf("  REF  = 0x%08x\n  DUT  = 0x%08x\n",
+          ref_state.gpr[i], gpr[i]);
+      mismatch = true;
+      break;
+    }
+  }
+  if (!mismatch) {
+    for (int i = 16; i < 32; i++) {
+      if (ref_state.gpr[i] != 0) {
+        printf("difftest: %s is different after instruction at pc = 0x%08x\n",
+            reg_names[i], pc);
+        printf("  REF  = 0x%08x\n  DUT  = 0x00000000\n", ref_state.gpr[i]);
+        mismatch = true;
+        break;
+      }
+    }
+  }
+  if (!mismatch && ref_state.pc != pc) {
+    printf("difftest: pc is different after instruction at pc = 0x%08x\n", pc);
+    printf("  REF  = 0x%08x\n  DUT  = 0x%08x\n", ref_state.pc, pc);
+    mismatch = true;
+  }
+
+  if (mismatch) {
+    fail = true;
+    fail_pc = pc;
+    ebreak_flag = true;
+  }
+}

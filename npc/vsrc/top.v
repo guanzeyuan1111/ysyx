@@ -3,6 +3,7 @@ module top (
   input  rst
 );
   import "DPI-C" function void ebreak(input int a0, input int pc);
+  import "DPI-C" function void trace_inst(input int pc, input int inst);
 
   wire [31:0] instruction, pc, next_pc;
   wire  [3:0] rs1_addr, rs2_addr, rd_addr;
@@ -75,6 +76,7 @@ module top (
   LSU lsu (
     .addr(alu_result),
     .wdata(rs2_val),
+    .pc(pc),
     .mem_read(mem_read),
     .mem_write(mem_write),
     .mem_byte(mem_byte),
@@ -97,6 +99,7 @@ module top (
   );
 
   always @(*) begin
+    if (!rst) trace_inst(pc, instruction);
     if (is_ebreak) ebreak(a0, pc);
   end
 endmodule

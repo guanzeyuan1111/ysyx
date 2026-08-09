@@ -1,5 +1,6 @@
 TOPNAME = top
 INC_PATH ?= /usr/local/include
+NEMU_HOME ?= $(abspath ../nemu)
 
 VERILATOR = verilator
 VERILATOR_CFLAGS += -MMD --build -cc --trace-fst \
@@ -17,8 +18,9 @@ VSRCS = $(shell find $(abspath ./vsrc) -name "*.v")
 CSRCS = $(shell find $(abspath ./csrc) -name "*.c" -or -name "*.cc" -or -name "*.cpp")
 
 INCFLAGS = $(addprefix -I, $(INC_PATH))
-CXXFLAGS += $(INCFLAGS) -DTOP_NAME="\"V$(TOPNAME)\""
-LDFLAGS  = -L/usr/local/lib -llz4 -lreadline
+CXXFLAGS += $(INCFLAGS) -DTOP_NAME="\"V$(TOPNAME)\"" \
+		-I$(NEMU_HOME)/tools/capstone/repo/include
+LDFLAGS  = -L/usr/local/lib -llz4 -lreadline -ldl
 
 $(BIN): $(VSRCS) $(CSRCS)
 	@rm -rf $(OBJ_DIR)
@@ -29,12 +31,13 @@ $(BIN): $(VSRCS) $(CSRCS)
 
 all: default
 
-# make run PROG=path/to/your.bin
+# make run PROG=path/to/your.bin [ELF=path/to/your.elf]
+ELF ?= $(patsubst %.bin,%.elf,$(PROG))
 run: $(BIN)
 ifndef PROG
 	$(error PROG is not set. Usage: make run PROG=path/to/your.bin)
 endif
-	@$^ $(PROG)
+	@$^ $(PROG) $(ELF)
 
 commit:
 	git add .

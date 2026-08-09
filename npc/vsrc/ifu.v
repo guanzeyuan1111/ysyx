@@ -5,14 +5,14 @@ module IFU (
   output reg [31:0] instruction,
   output [31:0] pc
 );
-  import "DPI-C" function int pmem_read(input int raddr);
+  import "DPI-C" function int pmem_ifetch(input int raddr);
 
   reg [31:0] pc_reg;
 
   assign pc = pc_reg;
 
   always @(*) begin
-    instruction = pmem_read(pc_reg);
+    instruction = pmem_ifetch(pc_reg);
   end
 
   always @(posedge clk) begin
