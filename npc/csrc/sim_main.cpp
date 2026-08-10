@@ -13,7 +13,7 @@
 #include "ftrace.h"
 #include "difftest.h"
 
-#define PMEM_SIZE (512 * 1024)
+#define PMEM_SIZE (16 * 1024 * 1024)
 #define BASE_ADDR 0x80000000u
 #define SERIAL_ADDR 0x10000000u
 #define RTC_ADDR    0x10000010u
@@ -24,6 +24,7 @@ static uint32_t halt_a0 = 0;
 static uint32_t halt_pc = 0;
 uint32_t gpr[16] = {0};
 static uint64_t boot_time = 0;
+static bool mtrace_on = false;
 
 static void serial_putc(char ch) {
   fputc(ch, stderr);
@@ -60,7 +61,7 @@ extern "C" int pmem_ifetch(int raddr) {
 
 extern "C" int pmem_read(int raddr, int pc) {
   uint32_t addr = (uint32_t)raddr;
-  printf("R 0x%08x 0x%08x 4\n", (uint32_t)pc, addr);
+  if (mtrace_on) printf("R 0x%08x 0x%08x 4\n", (uint32_t)pc, addr);
   if (addr == RTC_ADDR)     return (int)(uint32_t)get_time();
   if (addr == RTC_ADDR + 4) return (int)(uint32_t)(get_time() >> 32);
   if (addr == SERIAL_ADDR)  return 0;
@@ -69,7 +70,7 @@ extern "C" int pmem_read(int raddr, int pc) {
 
 extern "C" void pmem_write(int waddr, int wdata, char wmask, int pc) {
   uint32_t addr = (uint32_t)waddr;
-  printf("W 0x%08x 0x%08x 0x%02x 0x%08x\n",
+  if (mtrace_on) printf("W 0x%08x 0x%08x 0x%02x 0x%08x\n",
       (uint32_t)pc, addr, (uint8_t)wmask, (uint32_t)wdata);
   if (addr == SERIAL_ADDR) {
     serial_putc((char)wdata);
@@ -131,6 +132,7 @@ int main(int argc, char **argv) {
       else if (strcmp(argv[i], "-t") == 0) itrace_on = true;
       else if (strcmp(argv[i], "-f") == 0) ftrace_on = true;
       else if (strcmp(argv[i], "-d") == 0) difftest_on = true;
+      else if (strcmp(argv[i], "-m") == 0) mtrace_on = true;
       else if (strcmp(argv[i], "-w") == 0) wave_on = true;
       else if (strcmp(argv[i], "-W") == 0) wave_on = false;
       continue;
@@ -141,7 +143,7 @@ int main(int argc, char **argv) {
     }
   }
   if (!prog_path) {
-    fprintf(stderr, "Usage: %s [-i] [-t] [-f] [-d] [-w|-W] <program.bin> [program.elf]\n", argv[0]);
+    fprintf(stderr, "Usage: %s [-i] [-t] [-f] [-d] [-m] [-w|-W] <program.bin> [program.elf]\n", argv[0]);
     return 1;
   }
 

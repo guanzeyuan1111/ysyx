@@ -39,6 +39,20 @@ static char *itoa_dec(char *p, int val) {
 }
 
 
+static char *pad_zeros(char *start, char *end, int width) {
+  char *ins = (start[0] == '-') ? start + 1 : start;
+  int len = end - ins;
+  while (len < width) {
+    char *q = end;
+    while (q > ins) { q[0] = q[-1]; q--; }
+    ins[0] = '0';
+    end++;
+    len++;
+  }
+  return end;
+}
+
+
 int vsprintf(char *out, const char *fmt, va_list ap) {
   char *p = out;
 
@@ -49,21 +63,37 @@ int vsprintf(char *out, const char *fmt, va_list ap) {
     }
 
     fmt++;                        // 跳过 '%'
+    int width = 0;
+    int zero_pad = 0;
+    if (*fmt == '0') { zero_pad = 1; fmt++; }
+    while (*fmt >= '0' && *fmt <= '9') {
+      width = width * 10 + (*fmt - '0');
+      fmt++;
+    }
     switch (*fmt) {
     case 's': {                   // %s: 字符串
       const char *s = va_arg(ap, const char *);
       while (*s) *p++ = *s++;
       break;
     }
-    case 'd':                     // %d: 有符号十进制整数
+    case 'd': {                   // %0Nd: 有符号十进制整数
+      char *b = p;
       p = itoa_dec(p, va_arg(ap, int));
+      if (zero_pad) p = pad_zeros(b, p, width);
       break;
-    case 'u':                     // %u: 无符号十进制整数
+    }
+    case 'u': {                   // %0Nu: 无符号十进制整数
+      char *b = p;
       p = utoa_dec(p, va_arg(ap, unsigned int));
+      if (zero_pad) p = pad_zeros(b, p, width);
       break;
-    case 'x':                     // %x: 十六进制整数（小写）
+    }
+    case 'x': {                   // %0Nx: 十六进制整数（小写）
+      char *b = p;
       p = utoa_hex(p, va_arg(ap, unsigned int));
+      if (zero_pad) p = pad_zeros(b, p, width);
       break;
+    }
     case 'p':                     // %p: 指针地址
       *p++ = '0';
       *p++ = 'x';

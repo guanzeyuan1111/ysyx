@@ -14,12 +14,14 @@ SDB      ?= 0
 ITRACE   ?= 0
 FTRACE   ?= 0
 DIFFTEST ?= 0
+MTRACE   ?= 0
 WAVE     ?= 1
 
 RUN_FLAGS = $(if $(filter 1,$(SDB)),-i)      \
             $(if $(filter 1,$(ITRACE)),-t)   \
             $(if $(filter 1,$(FTRACE)),-f)   \
             $(if $(filter 1,$(DIFFTEST)),-d) \
+            $(if $(filter 1,$(MTRACE)),-m)   \
             $(if $(filter 1,$(WAVE)),-w,-W)
 
 default: $(BIN)

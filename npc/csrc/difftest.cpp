@@ -7,7 +7,7 @@
 #include "difftest.h"
 
 #define PMEM_BASE 0x80000000u
-#define PMEM_SIZE (512 * 1024u)
+#define PMEM_SIZE (16 * 1024 * 1024u)
 
 extern uint32_t gpr[16];
 extern bool ebreak_flag;
@@ -42,7 +42,7 @@ static void difftest_skip(uint32_t pc) {
 }
 
 /* Decode a load/store's effective address from the raw instruction.
- * DUT only supports lw/lbu/sw/sb, all rs1 + imm addressing. */
+ * All RV32E loads/stores use rs1 + imm addressing. */
 static bool inst_data_addr(uint32_t inst, uint32_t *addr_out) {
   uint32_t opcode = inst & 0x7f;
   uint32_t rs1 = (inst >> 15) & 0x1f;
@@ -116,12 +116,19 @@ void difftest_step(uint32_t pc, uint32_t inst) {
     return;
   }
 
+  uint32_t maddr;
+  bool mmio = inst_data_addr(inst, &maddr) &&
+              (maddr < PMEM_BASE || maddr >= PMEM_BASE + PMEM_SIZE);
+
   /* The previous instruction was skipped (MMIO/out-of-bounds access):
    * its effects are only fully visible in DUT's registers now (e.g. a
    * load result written at this cycle's edge), so resync REF here. */
   if (pending_skip) {
     pending_skip = false;
     difftest_skip(pc);
+    /* If the current instruction is also an MMIO/out-of-bounds access,
+     * REF must not execute it either; keep the skip pending. */
+    if (mmio) pending_skip = true;
     return;
   }
 
@@ -133,9 +140,7 @@ void difftest_step(uint32_t pc, uint32_t inst) {
 
   /* This instruction accesses data outside pmem (MMIO or out-of-bounds):
    * REF would assert on it, defer a resync to the next callback. */
-  uint32_t maddr;
-  if (inst_data_addr(inst, &maddr) &&
-      (maddr < PMEM_BASE || maddr >= PMEM_BASE + PMEM_SIZE)) {
+  if (mmio) {
     pending_skip = true;
     return;
   }
