@@ -10,9 +10,14 @@ module top (
   wire [31:0] rs1_data, rs2_data;
   wire [31:0] rs1_val,  rs2_val;
   wire [31:0] imm;
-  wire        reg_write, alu_op, alu_src_b;
-  wire        mem_read, mem_write, mem_byte, mem_unsigned;
-  wire        wb_sel, jump, is_ebreak;
+  wire        reg_write, alu_src_imm, alu_src_pc;
+  wire  [3:0] alu_op;
+  wire        mem_read, mem_write, mem_signed;
+  wire  [1:0] mem_width;
+  wire  [1:0] wb_sel;
+  wire  [2:0] br_type;
+  wire        branch, jump, jal, br_taken;
+  wire        is_ebreak, is_ecall;
   wire [31:0] alu_result, mem_rdata;
   wire [31:0] reg_wdata;
   wire  [3:0] reg_waddr;
@@ -54,23 +59,33 @@ module top (
     .rd_addr(rd_addr),
     .reg_write(reg_write),
     .alu_op(alu_op),
-    .alu_src_b(alu_src_b),
+    .alu_src_imm(alu_src_imm),
+    .alu_src_pc(alu_src_pc),
     .mem_read(mem_read),
     .mem_write(mem_write),
-    .mem_byte(mem_byte),
-    .mem_unsigned(mem_unsigned),
+    .mem_width(mem_width),
+    .mem_signed(mem_signed),
     .wb_sel(wb_sel),
+    .br_type(br_type),
+    .branch(branch),
     .jump(jump),
-    .ebreak(is_ebreak)
+    .jal(jal),
+    .ebreak(is_ebreak),
+    .ecall(is_ecall)
   );
 
   EXU exu (
     .rs1_val(rs1_val),
     .rs2_val(rs2_val),
     .imm(imm),
+    .pc(pc),
     .alu_op(alu_op),
-    .alu_src_b(alu_src_b),
-    .alu_result(alu_result)
+    .alu_src_imm(alu_src_imm),
+    .alu_src_pc(alu_src_pc),
+    .branch(branch),
+    .br_type(br_type),
+    .alu_result(alu_result),
+    .br_taken(br_taken)
   );
 
   LSU lsu (
@@ -79,8 +94,8 @@ module top (
     .pc(pc),
     .mem_read(mem_read),
     .mem_write(mem_write),
-    .mem_byte(mem_byte),
-    .mem_unsigned(mem_unsigned),
+    .mem_width(mem_width),
+    .mem_signed(mem_signed),
     .mem_rdata(mem_rdata)
   );
 
@@ -90,7 +105,9 @@ module top (
     .pc(pc),
     .reg_write(reg_write),
     .wb_sel(wb_sel),
+    .br_taken(br_taken),
     .jump(jump),
+    .jal(jal),
     .rd_addr(rd_addr),
     .reg_wdata(reg_wdata),
     .reg_waddr(reg_waddr),
@@ -100,6 +117,6 @@ module top (
 
   always @(*) begin
     if (!rst) trace_inst(pc, instruction);
-    if (is_ebreak) ebreak(a0, pc);
+    if (is_ebreak || is_ecall) ebreak(a0, pc);
   end
 endmodule
