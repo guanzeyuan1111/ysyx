@@ -121,30 +121,48 @@ int main(int argc, char **argv) {
   const char *prog_path = NULL;
   const char *elf_path = NULL;
   bool interactive = false;
+  bool itrace_on = false;
+  bool ftrace_on = false;
+  bool difftest_on = false;
+  bool wave_on = true;
   for (int i = 1; i < argc; i++) {
-    if (strcmp(argv[i], "-i") == 0) { interactive = true; continue; }
+    if (argv[i][0] == '-') {
+      if (strcmp(argv[i], "-i") == 0) interactive = true;
+      else if (strcmp(argv[i], "-t") == 0) itrace_on = true;
+      else if (strcmp(argv[i], "-f") == 0) ftrace_on = true;
+      else if (strcmp(argv[i], "-d") == 0) difftest_on = true;
+      else if (strcmp(argv[i], "-w") == 0) wave_on = true;
+      else if (strcmp(argv[i], "-W") == 0) wave_on = false;
+      continue;
+    }
     if (argv[i][0] != '+') {
       if (prog_path == NULL) prog_path = argv[i];
       else if (elf_path == NULL) elf_path = argv[i];
     }
   }
   if (!prog_path) {
-    fprintf(stderr, "Usage: %s [-i] <program.bin> [program.elf]\n", argv[0]);
+    fprintf(stderr, "Usage: %s [-i] [-t] [-f] [-d] [-w|-W] <program.bin> [program.elf]\n", argv[0]);
     return 1;
   }
 
-  init_disasm();
-  if (elf_path != NULL) init_ftrace(elf_path);
+  set_trace_on(itrace_on);
+  set_ftrace_on(ftrace_on);
+  if (itrace_on) init_disasm();
+  if (ftrace_on && elf_path != NULL) init_ftrace(elf_path);
 
   Vtop *top = new Vtop{contextp};
 
-  VerilatedFstC *tfp = new VerilatedFstC;
-  contextp->traceEverOn(true);
-  top->trace(tfp, 99);
-  tfp->open("sim.fst");
+  VerilatedFstC *tfp = NULL;
+  if (wave_on) {
+    contextp->traceEverOn(true);
+    tfp = new VerilatedFstC;
+    top->trace(tfp, 99);
+    tfp->open("sim.fst");
+  }
+  sdb_set_wave(wave_on);
 
   size_t img_size = load_inst(prog_path);
-  difftest_init(pmem, (long)img_size);
+  difftest_init(pmem, (long)img_size, difftest_on);
 
   struct timeval now;
   gettimeofday(&now, NULL);
@@ -154,9 +172,9 @@ int main(int argc, char **argv) {
   top->clk = 0;
   for (int i = 0; i < 10; i++) {
     contextp->timeInc(1);
-    top->clk = 0; top->eval(); tfp->dump(contextp->time());
+    top->clk = 0; top->eval(); if (tfp != NULL) tfp->dump(contextp->time());
     contextp->timeInc(1);
-    top->clk = 1; top->eval(); tfp->dump(contextp->time());
+    top->clk = 1; top->eval(); if (tfp != NULL) tfp->dump(contextp->time());
   }
   top->rst = 0;
 
@@ -166,7 +184,7 @@ int main(int argc, char **argv) {
 
   if (difftest_failed()) {
     printf("\033[31mnpc: DIFFTEST FAILED at pc = 0x%08x\033[0m\n", difftest_fail_pc());
-    tfp->close();
+    if (tfp != NULL) tfp->close();
     delete tfp;
     delete top;
     delete contextp;
@@ -179,7 +197,7 @@ int main(int argc, char **argv) {
       get_halt_pc());
   }
 
-  tfp->close();
+  if (tfp != NULL) tfp->close();
   delete tfp;
   delete top;
   delete contextp;

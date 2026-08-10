@@ -11,9 +11,14 @@
 #define CS_LIB_SUFFIX "so.5"
 
 static bool disasm_ok = false;
+static bool itrace_on = false;
+static bool ftrace_on = false;
 static csh handle;
 static size_t (*cs_disasm_dl)(csh, const uint8_t *, size_t, uint64_t, size_t, cs_insn **);
 static void (*cs_free_dl)(cs_insn *, size_t);
+
+void set_trace_on(bool on) { itrace_on = on; }
+void set_ftrace_on(bool on) { ftrace_on = on; }
 
 void init_disasm(void) {
   const char *nemu_home = getenv("NEMU_HOME");
@@ -68,28 +73,32 @@ extern "C" void trace_inst(int pc, int inst) {
   last_pc = pc;
   last_inst = inst;
 
-  uint32_t uinst = (uint32_t)inst;
-  char asm_str[128];
-  if (disasm_ok) {
-    disassemble(asm_str, sizeof(asm_str), (uint32_t)pc, uinst);
-    printf("0x%08x: %02x %02x %02x %02x  %s\n",
-        (uint32_t)pc,
-        uinst >> 24, (uinst >> 16) & 0xff, (uinst >> 8) & 0xff, uinst & 0xff,
-        asm_str);
-  } else {
-    printf("0x%08x: %08x\n", (uint32_t)pc, uinst);
-  }
+  if (itrace_on) {
+    uint32_t uinst = (uint32_t)inst;
+    char asm_str[128];
+    if (disasm_ok) {
+      disassemble(asm_str, sizeof(asm_str), (uint32_t)pc, uinst);
+      printf("0x%08x: %02x %02x %02x %02x  %s\n",
+          (uint32_t)pc,
+          uinst >> 24, (uinst >> 16) & 0xff, (uinst >> 8) & 0xff, uinst & 0xff,
+          asm_str);
+    } else {
+      printf("0x%08x: %08x\n", (uint32_t)pc, uinst);
+    }
 
-  uint32_t opcode = uinst & 0x7f;
-  if (opcode == 0x6f) {  // jal
-    int32_t imm = ((uinst & 0x80000000) ? 0xfff00000 : 0)
-      | ((uinst >> 20) & 0x7fe) | ((uinst >> 9) & 0x800) | ((uinst >> 12) & 0xff000);
-    if (((uinst >> 7) & 0x1f) == 1) ftrace_call((uint32_t)pc, (uint32_t)pc + (uint32_t)imm);
-  } else if (opcode == 0x67) {  // jalr
-    if ((((uinst >> 7) & 0x1f) == 0) && (((uinst >> 15) & 0x1f) == 1)) {
-      ftrace_ret((uint32_t)pc);
+    if (ftrace_on) {
+      uint32_t opcode = uinst & 0x7f;
+      if (opcode == 0x6f) {  // jal
+        int32_t imm = ((uinst & 0x80000000) ? 0xfff00000 : 0)
+          | ((uinst >> 20) & 0x7fe) | ((uinst >> 9) & 0x800) | ((uinst >> 12) & 0xff000);
+        if (((uinst >> 7) & 0x1f) == 1) ftrace_call((uint32_t)pc, (uint32_t)pc + (uint32_t)imm);
+      } else if (opcode == 0x67) {  // jalr
+        if ((((uinst >> 7) & 0x1f) == 0) && (((uinst >> 15) & 0x1f) == 1)) {
+          ftrace_ret((uint32_t)pc);
+        }
+      }
     }
   }
 
-  difftest_step((uint32_t)pc, uinst);
+  difftest_step((uint32_t)pc, (uint32_t)inst);
 }

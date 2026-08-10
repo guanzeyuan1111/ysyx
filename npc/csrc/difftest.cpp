@@ -62,7 +62,11 @@ static bool inst_data_addr(uint32_t inst, uint32_t *addr_out) {
   return false;
 }
 
-bool difftest_init(uint8_t *img, long img_size) {
+bool difftest_init(uint8_t *img, long img_size, bool enable) {
+  if (!enable) {
+    printf("difftest: disabled\n");
+    return false;
+  }
   const char *nemu_home = getenv("NEMU_HOME");
   if (nemu_home == NULL) {
     fprintf(stderr, "difftest: NEMU_HOME is not set, difftest disabled\n");

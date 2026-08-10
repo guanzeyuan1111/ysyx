@@ -10,6 +10,18 @@ BUILD_DIR = ./build
 OBJ_DIR = $(BUILD_DIR)/obj_dir
 BIN = $(BUILD_DIR)/$(TOPNAME)
 
+SDB      ?= 0
+ITRACE   ?= 0
+FTRACE   ?= 0
+DIFFTEST ?= 0
+WAVE     ?= 1
+
+RUN_FLAGS = $(if $(filter 1,$(SDB)),-i)      \
+            $(if $(filter 1,$(ITRACE)),-t)   \
+            $(if $(filter 1,$(FTRACE)),-f)   \
+            $(if $(filter 1,$(DIFFTEST)),-d) \
+            $(if $(filter 1,$(WAVE)),-w,-W)
+
 default: $(BIN)
 
 $(shell mkdir -p $(BUILD_DIR))
@@ -37,7 +49,7 @@ run: $(BIN)
 ifndef PROG
 	$(error PROG is not set. Usage: make run PROG=path/to/your.bin)
 endif
-	@$^ $(PROG) $(ELF)
+	@$^ $(PROG) $(ELF) $(RUN_FLAGS)
 
 commit:
 	git add .

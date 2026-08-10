@@ -8,7 +8,7 @@ module EXU (
   input         alu_src_pc,
   input         branch,
   input   [2:0] br_type,
-  output [31:0] alu_result,
+  output reg [31:0] alu_result,
   output        br_taken
 );
   localparam ALU_ADD  = 4'b0000;
@@ -27,7 +27,6 @@ module EXU (
   wire [31:0] operand_b = alu_src_imm ? imm     : rs2_val;
   wire  [4:0] shamt     = alu_src_imm ? imm[4:0] : rs2_val[4:0];
 
-  reg [31:0] alu_result;
   always @(*) begin
     case (alu_op)
       ALU_ADD:  alu_result = operand_a + operand_b;
