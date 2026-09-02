@@ -193,6 +193,14 @@ config FTRACE
     call and return to the terminal (or log file).
     Note that this will reduce the performance of NEMU.
 
+config ETRACE
+  depends on TRACE && TARGET_NATIVE_ELF
+  bool "Enable exception tracer"
+  default n
+  help
+    Enable exception trace. When enabled, NEMU will print the exception
+    number and the faulting PC when an exception is raised.
+    Note that this will reduce the performance of NEMU.
 
 config DIFFTEST
   depends on TARGET_NATIVE_ELF

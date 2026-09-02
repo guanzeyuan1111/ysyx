@@ -40,7 +40,7 @@ word_t isa_reg_str2val(const char *s, bool *success) {
     }
   }
 
-  // PC 也常用作表达式中的寄存器
+  
   if (strcmp(s, "pc") == 0) {
     *success = true;
     return cpu.pc;
