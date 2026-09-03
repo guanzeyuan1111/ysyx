@@ -60,6 +60,8 @@ __am_asm_trap:
   mv a0, sp
   call __am_irq_handle
 
+  mv sp, a0     // switch sp to pcb
+
   LOAD t1, OFFSET_STATUS(sp)
   LOAD t2, OFFSET_EPC(sp)
   addi t2, t2, 4
