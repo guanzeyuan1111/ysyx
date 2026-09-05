@@ -38,6 +38,26 @@ static char *itoa_dec(char *p, int val) {
   return utoa_dec(p, (unsigned int)val);
 }
 
+static char *lutoa_dec(char *p, unsigned long val) {
+  char buf[21];
+  int i = 0;
+  do {
+    buf[i++] = '0' + (val % 10);
+    val /= 10;
+  } while (val > 0);
+  while (i > 0) *p++ = buf[--i];
+  return p;
+}
+
+
+static char *ltoa_dec(char *p, long val) {
+  if (val < 0) {
+    *p++ = '-';
+    val = -val;
+  }
+  return lutoa_dec(p, (unsigned long)val);
+}
+
 
 static char *pad_zeros(char *start, char *end, int width) {
   char *ins = (start[0] == '-') ? start + 1 : start;
@@ -70,27 +90,32 @@ int vsprintf(char *out, const char *fmt, va_list ap) {
       width = width * 10 + (*fmt - '0');
       fmt++;
     }
+    int is_long = 0;
+    while (*fmt == 'l') { is_long = 1; fmt++; }
     switch (*fmt) {
     case 's': {                   // %s: 字符串
       const char *s = va_arg(ap, const char *);
       while (*s) *p++ = *s++;
       break;
     }
-    case 'd': {                   // %0Nd: 有符号十进制整数
+    case 'd': {                   // %0Nld: 有符号十进制整数
       char *b = p;
-      p = itoa_dec(p, va_arg(ap, int));
+      if (is_long) p = ltoa_dec(p, va_arg(ap, long));
+      else p = itoa_dec(p, va_arg(ap, int));
       if (zero_pad) p = pad_zeros(b, p, width);
       break;
     }
-    case 'u': {                   // %0Nu: 无符号十进制整数
+    case 'u': {                   // %0Nlu: 无符号十进制整数
       char *b = p;
-      p = utoa_dec(p, va_arg(ap, unsigned int));
+      if (is_long) p = lutoa_dec(p, va_arg(ap, unsigned long));
+      else p = utoa_dec(p, va_arg(ap, unsigned int));
       if (zero_pad) p = pad_zeros(b, p, width);
       break;
     }
-    case 'x': {                   // %0Nx: 十六进制整数（小写）
+    case 'x': {                   // %0Nlx: 十六进制整数（小写）
       char *b = p;
-      p = utoa_hex(p, va_arg(ap, unsigned int));
+      if (is_long) p = utoa_hex(p, va_arg(ap, unsigned long));
+      else p = utoa_hex(p, va_arg(ap, unsigned int));
       if (zero_pad) p = pad_zeros(b, p, width);
       break;
     }
