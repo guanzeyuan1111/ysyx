@@ -76,6 +76,10 @@ word_t csr_read(int csr) {
     return cpu.mepc;
   case 0x342:
     return cpu.mcause;
+  case 0xf11:
+    return 0x79737978; // mvendorid
+  case 0xf12:
+    return 23112027;   // marchid
   default:
     panic("no csr 0x%x", csr);
   }
@@ -95,6 +99,9 @@ void csr_write(int csr, word_t src1) {
   case 0x342:
     cpu.mcause = src1;
     break;
+  case 0xf11:
+  case 0xf12:
+    break; // read-only
   default:
     panic("no csr 0x%x", csr);
   }

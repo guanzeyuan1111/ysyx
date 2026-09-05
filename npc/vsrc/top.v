@@ -17,8 +17,12 @@ module top (
   wire  [1:0] wb_sel;
   wire  [2:0] br_type;
   wire        branch, jump, jal, br_taken;
-  wire        is_ebreak, is_ecall;
+  wire        is_ebreak, is_ecall, is_mret;
+  wire [11:0] csr_addr;
+  wire        csr_we, csr_rs;
   wire [31:0] alu_result, mem_rdata;
+  wire [31:0] csr_rdata;
+  wire [31:0] mtvec, mepc;
   wire [31:0] reg_wdata;
   wire  [3:0] reg_waddr;
   wire        reg_wen;
@@ -71,7 +75,11 @@ module top (
     .jump(jump),
     .jal(jal),
     .ebreak(is_ebreak),
-    .ecall(is_ecall)
+    .ecall(is_ecall),
+    .mret(is_mret),
+    .csr_addr(csr_addr),
+    .csr_we(csr_we),
+    .csr_rs(csr_rs)
   );
 
   EXU exu (
@@ -102,12 +110,17 @@ module top (
   WBU wbu (
     .alu_result(alu_result),
     .mem_rdata(mem_rdata),
+    .csr_rdata(csr_rdata),
     .pc(pc),
     .reg_write(reg_write),
     .wb_sel(wb_sel),
     .br_taken(br_taken),
     .jump(jump),
     .jal(jal),
+    .is_ecall(is_ecall),
+    .is_mret(is_mret),
+    .mtvec(mtvec),
+    .mepc(mepc),
     .rd_addr(rd_addr),
     .reg_wdata(reg_wdata),
     .reg_waddr(reg_waddr),
@@ -115,8 +128,22 @@ module top (
     .next_pc(next_pc)
   );
 
+  CSR csr (
+    .clk(clk),
+    .rst(rst),
+    .csr_addr(csr_addr),
+    .rs1_val(rs1_val),
+    .csr_we(csr_we),
+    .csr_rs(csr_rs),
+    .pc(pc),
+    .is_ecall(is_ecall),
+    .csr_rdata(csr_rdata),
+    .mtvec(mtvec),
+    .mepc(mepc)
+  );
+
   always @(*) begin
     if (!rst) trace_inst(pc, instruction);
-    if (is_ebreak || is_ecall) ebreak(a0, pc);
+    if (is_ebreak) ebreak(a0, pc);
   end
 endmodule

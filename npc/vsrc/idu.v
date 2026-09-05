@@ -22,7 +22,11 @@ module IDU (
   output        jump,
   output        jal,
   output        ebreak,
-  output        ecall
+  output        ecall,
+  output        mret,
+  output [11:0] csr_addr,
+  output        csr_we,
+  output        csr_rs
 );
   localparam ALU_ADD  = 4'b0000;
   localparam ALU_SUB  = 4'b0001;
@@ -39,6 +43,7 @@ module IDU (
   localparam WB_ALU = 2'b00;
   localparam WB_MEM = 2'b01;
   localparam WB_PC4 = 2'b10;
+  localparam WB_CSR = 2'b11;
 
   wire [6:0] opcode = instruction[6:0];
   wire [2:0] funct3 = instruction[14:12];
@@ -121,6 +126,11 @@ module IDU (
 
   wire is_ecall  = is_system && (instruction[31:20] == 12'h000);
   wire is_ebreak = is_system && (instruction[31:20] == 12'h001);
+  wire is_mret   = is_system && (instruction[31:20] == 12'h302);
+
+  wire is_csrrw = is_system && (funct3 == 3'b001);
+  wire is_csrrs = is_system && (funct3 == 3'b010);
+  wire is_csr_any = is_csrrw || is_csrrs;
 
   wire is_alu_r       = is_add || is_sub || is_sll || is_slt || is_sltu ||
                         is_xor || is_srl || is_sra || is_or || is_and;
@@ -131,7 +141,7 @@ module IDU (
   wire is_store_any   = is_sb || is_sh || is_sw;
 
   assign reg_write = is_alu_r || is_alu_imm_any || is_lui || is_auipc ||
-                     is_load_any || is_jal || is_jalr;
+                     is_load_any || is_jal || is_jalr || is_csr_any;
 
   assign alu_op = is_add   ? ALU_ADD  :
                   is_sub   ? ALU_SUB  :
@@ -169,15 +179,20 @@ module IDU (
 
   assign mem_signed = is_lb || is_lh;
 
-  assign wb_sel = is_load_any      ? WB_MEM :
-                  (is_jal || is_jalr) ? WB_PC4 :
-                                        WB_ALU;
+  assign wb_sel = is_load_any           ? WB_MEM :
+                  (is_jal || is_jalr)   ? WB_PC4 :
+                  is_csr_any            ? WB_CSR :
+                                          WB_ALU;
 
   assign br_type = funct3;
   assign branch  = is_branch_any;
   assign jump    = is_jalr;
   assign jal     = is_jal;
 
-  assign ebreak  = is_ebreak;
-  assign ecall   = is_ecall;
+  assign ebreak   = is_ebreak;
+  assign ecall    = is_ecall;
+  assign mret     = is_mret;
+  assign csr_addr = instruction[31:20];
+  assign csr_we   = is_csr_any;
+  assign csr_rs   = is_csrrs;
 endmodule

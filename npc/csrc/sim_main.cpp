@@ -13,7 +13,7 @@
 #include "ftrace.h"
 #include "difftest.h"
 
-#define PMEM_SIZE (16 * 1024 * 1024)
+#define PMEM_SIZE (128 * 1024 * 1024)
 #define BASE_ADDR 0x80000000u
 #define SERIAL_ADDR 0x10000000u
 #define RTC_ADDR    0x10000010u

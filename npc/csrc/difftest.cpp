@@ -7,7 +7,7 @@
 #include "difftest.h"
 
 #define PMEM_BASE 0x80000000u
-#define PMEM_SIZE (16 * 1024 * 1024u)
+#define PMEM_SIZE (128 * 1024 * 1024u)
 
 extern uint32_t gpr[16];
 extern bool ebreak_flag;
@@ -60,6 +60,17 @@ static bool inst_data_addr(uint32_t inst, uint32_t *addr_out) {
     return true;
   }
   return false;
+}
+
+/* An access to mcycle/mcycleh: the DUT's cycle counter never matches the
+ * reference's (and the reference does not even implement these CSRs), so
+ * such instructions are skipped and REF is resynced, like MMIO accesses. */
+static bool inst_cycle_csr(uint32_t inst) {
+  if ((inst & 0x7f) != 0x73) return false;        /* system opcode */
+  uint32_t funct3 = (inst >> 12) & 0x7;
+  if (funct3 != 0x1 && funct3 != 0x2) return false; /* csrrw/csrrs */
+  uint32_t csr = (inst >> 20) & 0xfff;
+  return csr == 0xb00 || csr == 0xb80;            /* mcycle/mcycleh */
 }
 
 bool difftest_init(uint8_t *img, long img_size, bool enable) {
@@ -119,6 +130,7 @@ void difftest_step(uint32_t pc, uint32_t inst) {
   uint32_t maddr;
   bool mmio = inst_data_addr(inst, &maddr) &&
               (maddr < PMEM_BASE || maddr >= PMEM_BASE + PMEM_SIZE);
+  bool cycle_csr = inst_cycle_csr(inst);
 
   /* The previous instruction was skipped (MMIO/out-of-bounds access):
    * its effects are only fully visible in DUT's registers now (e.g. a
@@ -128,7 +140,7 @@ void difftest_step(uint32_t pc, uint32_t inst) {
     difftest_skip(pc);
     /* If the current instruction is also an MMIO/out-of-bounds access,
      * REF must not execute it either; keep the skip pending. */
-    if (mmio) pending_skip = true;
+    if (mmio || cycle_csr) pending_skip = true;
     return;
   }
 
@@ -140,7 +152,7 @@ void difftest_step(uint32_t pc, uint32_t inst) {
 
   /* This instruction accesses data outside pmem (MMIO or out-of-bounds):
    * REF would assert on it, defer a resync to the next callback. */
-  if (mmio) {
+  if (mmio || cycle_csr) {
     pending_skip = true;
     return;
   }

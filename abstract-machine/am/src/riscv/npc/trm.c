@@ -1,4 +1,5 @@
 #include <am.h>
+#include <klib.h>
 #include <klib-macros.h>
 #include <riscv/riscv.h>
 
@@ -24,6 +25,18 @@ void halt(int code) {
 }
 
 void _trm_init() {
+  uint32_t mvendorid_val, marchid_val;
+
+  asm volatile("csrr %0, mvendorid" : "=r"(mvendorid_val));
+  printf("%c%c%c%c\n",
+      (mvendorid_val >> 24) & 0xff,
+      (mvendorid_val >> 16) & 0xff,
+      (mvendorid_val >> 8)  & 0xff,
+      mvendorid_val & 0xff);
+
+  asm volatile("csrr %0, marchid" : "=r"(marchid_val));
+  printf("ysyx_%d\n", marchid_val);
+
   int ret = main(mainargs);
   halt(ret);
 }

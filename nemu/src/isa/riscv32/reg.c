@@ -24,7 +24,7 @@ const char *regs[] = {
 };
 
 void isa_reg_display() {
-  for (int i = 0; i < 32; i++) {
+  for (int i = 0; i < MUXDEF(CONFIG_RVE, 16, 32); i++) {
     printf("%-3s: 0x%08x   ", regs[i], cpu.gpr[i]);
     if (((i + 1) % 4) == 0) {
       printf("\n");
