@@ -7,7 +7,7 @@
 #include "difftest.h"
 
 #define PMEM_BASE 0x80000000u
-#define PMEM_SIZE (128 * 1024 * 1024u)
+#define PMEM_SIZE (16 * 1024 * 1024u)
 
 extern uint32_t gpr[16];
 extern bool ebreak_flag;
@@ -115,12 +115,31 @@ bool difftest_init(uint8_t *img, long img_size, bool enable) {
   return true;
 }
 
+/* Fired once per fetched instruction, exactly when the DUT begins to
+ * execute it (multi-cycle NPC: an instruction only enters the execution
+ * phase after the previous one has committed, so the DUT register mirror
+ * always reflects the state after every earlier instruction retired).
+ *
+ * The REF model is kept one instruction behind: each call executes the
+ * instruction REF currently points at (the one the DUT retired most
+ * recently) and checks that REF lands exactly on the pc reported here. */
 void difftest_step(uint32_t pc, uint32_t inst) {
   if (!difftest_on) return;
 
-  /* The first callback fires when reset is released, before any
-   * instruction has executed; REF is already at the same initial state,
-   * just resync it. */
+  /* Dedup guard: RTL-level events may be re-evaluated several times
+   * within the cycle an instruction enters execution (and the DUT may
+   * hold an instruction across several cycles while an AXI access is in
+   * flight). Only the first fire for a given (pc, inst) is meaningful:
+   * replaying it would make REF execute the same instruction twice. */
+  static uint32_t last_pc = 0, last_inst = 0;
+  if (pc == last_pc && inst == last_inst) return;
+  last_pc = pc;
+  last_inst = inst;
+
+  /* The first callback fires when the first instruction (at the reset
+   * vector) is fetched and about to execute; the DUT is still in its
+   * reset state and REF was already initialized to the same state, just
+   * resync it. */
   if (first_step) {
     first_step = false;
     difftest_skip(pc);
@@ -133,8 +152,8 @@ void difftest_step(uint32_t pc, uint32_t inst) {
   bool cycle_csr = inst_cycle_csr(inst);
 
   /* The previous instruction was skipped (MMIO/out-of-bounds access):
-   * its effects are only fully visible in DUT's registers now (e.g. a
-   * load result written at this cycle's edge), so resync REF here. */
+   * the DUT has committed it since (its effects are fully visible in the
+   * register mirror now), so resync REF to the DUT state here. */
   if (pending_skip) {
     pending_skip = false;
     difftest_skip(pc);

@@ -66,6 +66,11 @@ static void disassemble(char *str, int size, uint32_t pc, uint32_t inst) {
   cs_free_dl(insn, count);
 }
 
+/* Fired by the RTL once per instruction, when it enters the execution
+ * phase of the multi-cycle core (gated by instr_valid in top.v); pc and
+ * inst stay stable for the whole execution window of that instruction,
+ * so the dedup below additionally guards against re-evaluations of the
+ * combinational trigger within the same cycle. */
 extern "C" void trace_inst(int pc, int inst) {
   static int last_pc = -1;
   static int last_inst = -1;
