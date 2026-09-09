@@ -1,4 +1,4 @@
-module WBU (
+module ysyx_23112027_wbu (
   input  [31:0] alu_result,
   input  [31:0] mem_rdata,
   input  [31:0] csr_rdata,

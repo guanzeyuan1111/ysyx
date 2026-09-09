@@ -1,4 +1,4 @@
-module IDU (
+module ysyx_23112027_idu (
   input  [31:0] instruction,
   output  [3:0] rs1_addr,
   output  [3:0] rs2_addr,

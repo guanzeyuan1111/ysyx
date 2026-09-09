@@ -1,4 +1,4 @@
-module IFU (
+module ysyx_23112027_ifu (
   input  clk,
   input  rst,
 
@@ -6,11 +6,17 @@ module IFU (
   input  [31:0] next_pc,
 
   output [31:0] m_araddr,
+  output  [3:0] m_arid,
+  output  [7:0] m_arlen,
+  output  [2:0] m_arsize,
+  output  [1:0] m_arburst,
   output        m_arvalid,
   input         m_arready,
   input  [31:0] m_rdata,
   input         m_rvalid,
   output        m_rready,
+  input         m_rlast,
+  input   [3:0] m_rid,
 
   output [31:0] pc,
   output [31:0] instruction,
@@ -28,14 +34,18 @@ module IFU (
   assign instruction = instr_reg;
   assign instr_valid = (state == S_EXEC);
 
-  assign m_arvalid = (state == S_FETCH);
+  assign m_arid    = 4'd0;
+  assign m_arlen   = 8'd0;
+  assign m_arsize  = 3'd2;
+  assign m_arburst = 2'b01;
+  assign m_arvalid = ~rst && (state == S_FETCH);
   assign m_araddr  = pc_reg;
   assign m_rready  = (state == S_WAIT_R);
 
   always @(posedge clk) begin
     if (rst) begin
       state     <= S_FETCH;
-      pc_reg    <= 32'h80000000;
+      pc_reg    <= 32'h20000000;
       instr_reg <= 32'b0;
     end else begin
       case (state)
@@ -43,7 +53,7 @@ module IFU (
           if (m_arvalid && m_arready) state <= S_WAIT_R;
         end
         S_WAIT_R: begin
-          if (m_rvalid && m_rready) begin
+          if (m_rvalid && m_rready && m_rlast) begin
             instr_reg <= m_rdata;
             state     <= S_EXEC;
           end

@@ -1,4 +1,4 @@
-module CSR (
+module ysyx_23112027_csr (
   input  clk,
   input  rst,
   input  [11:0] csr_addr,

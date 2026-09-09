@@ -1,4 +1,4 @@
-module LSU (
+module ysyx_23112027_lsu (
   input  clk,
   input  rst,
 
@@ -14,22 +14,34 @@ module LSU (
   output        lsu_done,
 
   output [31:0] m_araddr,
+  output  [3:0] m_arid,
+  output  [7:0] m_arlen,
+  output  [2:0] m_arsize,
+  output  [1:0] m_arburst,
   output        m_arvalid,
   input         m_arready,
   input  [31:0] m_rdata,
   input         m_rvalid,
   output        m_rready,
+  input         m_rlast,
+  input   [3:0] m_rid,
   input   [1:0] m_rresp,
 
   output [31:0] m_awaddr,
+  output  [3:0] m_awid,
+  output  [7:0] m_awlen,
+  output  [2:0] m_awsize,
+  output  [1:0] m_awburst,
   output        m_awvalid,
   input         m_awready,
   output [31:0] m_wdata,
   output  [3:0] m_wstrb,
   output        m_wvalid,
   input         m_wready,
+  output        m_wlast,
   output        m_bready,
   input         m_bvalid,
+  input   [3:0] m_bid,
   input   [1:0] m_bresp,
 
   output        decerr
@@ -39,16 +51,26 @@ module LSU (
   localparam S_B_WAIT = 2'd2;
 
   reg [1:0] state;
+  reg       aw_done, w_done;
 
   wire req_active = instr_valid && (mem_read || mem_write);
 
-  assign m_arvalid = (state == S_IDLE) && req_active && mem_read;
+  assign m_arid    = 4'd1;
+  assign m_arlen   = 8'd0;
+  assign m_arsize  = {1'b0, mem_width};
+  assign m_arburst = 2'b01;
+  assign m_arvalid = ~rst && (state == S_IDLE) && req_active && mem_read;
   assign m_araddr  = addr;
   assign m_rready  = (state == S_R_WAIT);
 
-  assign m_awvalid = (state == S_IDLE) && req_active && mem_write;
+  assign m_awid    = 4'd1;
+  assign m_awlen   = 8'd0;
+  assign m_awsize  = {1'b0, mem_width};
+  assign m_awburst = 2'b01;
+  assign m_awvalid = ~rst && (state == S_IDLE) && req_active && mem_write && ~aw_done;
   assign m_awaddr  = addr;
-  assign m_wvalid  = (state == S_IDLE) && req_active && mem_write;
+  assign m_wvalid  = ~rst && (state == S_IDLE) && req_active && mem_write && ~w_done;
+  assign m_wlast   = m_wvalid;
   assign m_bready  = (state == S_B_WAIT);
 
   reg [31:0] wdata_lane;
@@ -108,26 +130,36 @@ module LSU (
 
   assign mem_rdata = rdata_out;
 
-  assign lsu_done = ((state == S_R_WAIT) && m_rvalid) ||
+  assign lsu_done = ((state == S_R_WAIT) && m_rvalid && m_rlast) ||
                     ((state == S_B_WAIT) && m_bvalid);
 
-  assign decerr = ((state == S_R_WAIT) && m_rvalid && (m_rresp == 2'b11)) ||
+  assign decerr = ((state == S_R_WAIT) && m_rvalid && m_rlast && (m_rresp == 2'b11)) ||
                   ((state == S_B_WAIT) && m_bvalid && (m_bresp == 2'b11));
 
   always @(posedge clk) begin
     if (rst) begin
-      state <= S_IDLE;
+      state   <= S_IDLE;
+      aw_done <= 1'b0;
+      w_done  <= 1'b0;
     end else begin
       case (state)
         S_IDLE: begin
           if (req_active && mem_read && m_arready) begin
             state <= S_R_WAIT;
-          end else if (req_active && mem_write && m_awready && m_wready) begin
-            state <= S_B_WAIT;
+          end else if (req_active && mem_write) begin
+            if ((aw_done || (m_awvalid && m_awready)) &&
+                (w_done  || (m_wvalid  && m_wready))) begin
+              aw_done <= 1'b0;
+              w_done  <= 1'b0;
+              state   <= S_B_WAIT;
+            end else begin
+              if (m_awvalid && m_awready) aw_done <= 1'b1;
+              if (m_wvalid && m_wready)   w_done  <= 1'b1;
+            end
           end
         end
         S_R_WAIT: begin
-          if (m_rvalid && m_rready) state <= S_IDLE;
+          if (m_rvalid && m_rlast) state <= S_IDLE;
         end
         S_B_WAIT: begin
           if (m_bvalid && m_bready) state <= S_IDLE;

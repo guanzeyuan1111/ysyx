@@ -1,10 +1,12 @@
-TOPNAME = top
+TOPNAME = ysyxSoCFull
 INC_PATH ?= /usr/local/include
 NEMU_HOME ?= $(abspath ../nemu)
+YSYXSOC_HOME ?= $(abspath ../ysyxSoC)
 
 VERILATOR = verilator
 VERILATOR_CFLAGS += -MMD --build -cc --trace-fst \
-				-O3 --x-assign fast --x-initial fast --noassert
+				-O3 --x-assign fast --x-initial fast --noassert \
+				--timescale "1ns/1ns" --no-timing
 
 BUILD_DIR = ./build
 OBJ_DIR = $(BUILD_DIR)/obj_dir
@@ -14,22 +16,25 @@ SDB      ?= 0
 ITRACE   ?= 0
 FTRACE   ?= 0
 DIFFTEST ?= 0
-MTRACE   ?= 0
 WAVE     ?= 1
 
 RUN_FLAGS = $(if $(filter 1,$(SDB)),-i)      \
             $(if $(filter 1,$(ITRACE)),-t)   \
             $(if $(filter 1,$(FTRACE)),-f)   \
             $(if $(filter 1,$(DIFFTEST)),-d) \
-            $(if $(filter 1,$(MTRACE)),-m)   \
             $(if $(filter 1,$(WAVE)),-w,-W)
 
 default: $(BIN)
 
 $(shell mkdir -p $(BUILD_DIR))
 
-VSRCS = $(shell find $(abspath ./vsrc) -name "*.v")
+VSRCS = $(shell find $(abspath ./vsrc) -name "*.v") \
+        $(shell find $(YSYXSOC_HOME)/perip -name "*.v") \
+        $(YSYXSOC_HOME)/build/ysyxSoCFull.v
 CSRCS = $(shell find $(abspath ./csrc) -name "*.c" -or -name "*.cc" -or -name "*.cpp")
+
+VERILATOR_INC = -I$(YSYXSOC_HOME)/perip/uart16550/rtl \
+                -I$(YSYXSOC_HOME)/perip/spi/rtl
 
 INCFLAGS = $(addprefix -I, $(INC_PATH))
 CXXFLAGS += $(INCFLAGS) -DTOP_NAME="\"V$(TOPNAME)\"" \
@@ -38,20 +43,16 @@ LDFLAGS  = -L/usr/local/lib -llz4 -lreadline -ldl
 
 $(BIN): $(VSRCS) $(CSRCS)
 	@rm -rf $(OBJ_DIR)
-	$(VERILATOR) $(VERILATOR_CFLAGS) \
+	$(VERILATOR) $(VERILATOR_CFLAGS) $(VERILATOR_INC) \
 		--top-module $(TOPNAME) $^ \
 		$(addprefix -CFLAGS , $(CXXFLAGS)) -LDFLAGS "$(LDFLAGS)" \
 		--Mdir $(OBJ_DIR) --exe -o $(abspath $(BIN))
 
 all: default
 
-# make run PROG=path/to/your.bin [ELF=path/to/your.elf]
-ELF ?= $(patsubst %.bin,%.elf,$(PROG))
+# make run 直接启动 SoC 仿真(用 SDB/ITRACE/FTRACE/DIFFTEST/WAVE 控制行为)
 run: $(BIN)
-ifndef PROG
-	$(error PROG is not set. Usage: make run PROG=path/to/your.bin)
-endif
-	@$^ $(PROG) $(ELF) $(RUN_FLAGS)
+	@$^ $(RUN_FLAGS)
 
 commit:
 	git add .

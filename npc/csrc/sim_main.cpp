@@ -1,11 +1,12 @@
 #include <verilated.h>
 #include <verilated_fst_c.h>
-#include <Vtop.h>
+#include <VysyxSoCFull.h>
 
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <cassert>
 
 #include "sdb.h"
 #include "trace.h"
@@ -21,7 +22,6 @@ static bool decerr_flag = false;
 static uint32_t halt_a0 = 0;
 static uint32_t halt_pc = 0;
 uint32_t gpr[16] = {0};
-static bool mtrace_on = false;
 
 extern "C" void ebreak(int a0, int pc) {
   halt_a0 = (uint32_t)a0;
@@ -41,35 +41,17 @@ extern "C" void set_gpr(int index, int value) {
   if (index > 0 && index < 16) gpr[index] = (uint32_t)value;
 }
 
+extern "C" void flash_read(int32_t addr, int32_t *data) { assert(0); }
+extern "C" void mrom_read(int32_t addr, int32_t *data) {
+  *data = 0x00100073;
+}
+
 static uint32_t pmem_word(uint32_t addr) {
   addr = (addr - BASE_ADDR) & ~0x3u;
   if (addr + 3 >= PMEM_SIZE) return 0;
   uint32_t data;
   memcpy(&data, pmem + addr, 4);
   return data;
-}
-
-extern "C" int pmem_ifetch(int raddr) {
-  return (int)pmem_word((uint32_t)raddr);
-}
-
-extern "C" int pmem_read(int raddr) {
-  uint32_t addr = (uint32_t)raddr;
-  if (mtrace_on) printf("R 0x%08x 4\n", addr);
-  return (int)pmem_word(addr);
-}
-
-extern "C" void pmem_write(int waddr, int wdata, char wmask) {
-  uint32_t addr = (uint32_t)waddr;
-  if (mtrace_on) printf("W 0x%08x 0x%02x 0x%08x\n",
-      addr, (uint8_t)wmask, (uint32_t)wdata);
-  addr = (addr - BASE_ADDR) & ~0x3u;
-  if (addr + 3 >= PMEM_SIZE) return;
-  for (int i = 0; i < 4; i++) {
-    if (wmask & (1 << i)) {
-      pmem[addr + i] = (uint8_t)((wdata >> (8 * i)) & 0xff);
-    }
-  }
 }
 
 uint32_t pmem_word_read(uint32_t addr) {
@@ -103,6 +85,7 @@ static size_t load_inst(const char *filename) {
 }
 
 int main(int argc, char **argv) {
+  Verilated::commandArgs(argc, argv);
   VerilatedContext *contextp = new VerilatedContext;
   contextp->commandArgs(argc, argv);
 
@@ -119,7 +102,6 @@ int main(int argc, char **argv) {
       else if (strcmp(argv[i], "-t") == 0) itrace_on = true;
       else if (strcmp(argv[i], "-f") == 0) ftrace_on = true;
       else if (strcmp(argv[i], "-d") == 0) difftest_on = true;
-      else if (strcmp(argv[i], "-m") == 0) mtrace_on = true;
       else if (strcmp(argv[i], "-w") == 0) wave_on = true;
       else if (strcmp(argv[i], "-W") == 0) wave_on = false;
       continue;
@@ -129,17 +111,13 @@ int main(int argc, char **argv) {
       else if (elf_path == NULL) elf_path = argv[i];
     }
   }
-  if (!prog_path) {
-    fprintf(stderr, "Usage: %s [-i] [-t] [-f] [-d] [-m] [-w|-W] <program.bin> [program.elf]\n", argv[0]);
-    return 1;
-  }
 
   set_trace_on(itrace_on);
   set_ftrace_on(ftrace_on);
   if (itrace_on) init_disasm();
   if (ftrace_on && elf_path != NULL) init_ftrace(elf_path);
 
-  Vtop *top = new Vtop{contextp};
+  VysyxSoCFull *top = new VysyxSoCFull{contextp};
 
   VerilatedFstC *tfp = NULL;
   if (wave_on) {
@@ -150,18 +128,26 @@ int main(int argc, char **argv) {
   }
   sdb_set_wave(wave_on);
 
-  size_t img_size = load_inst(prog_path);
-  difftest_init(pmem, (long)img_size, difftest_on);
+  if (prog_path != NULL) {
+    size_t img_size = load_inst(prog_path);
+    difftest_init(pmem, (long)img_size, difftest_on);
+  } else {
+    difftest_init(NULL, 0, difftest_on);
+  }
 
-  top->rst = 1;
-  top->clk = 0;
+  top->reset = 1;
+  top->clock = 0;
+  top->externalPins_gpio_in  = 0;
+  top->externalPins_ps2_clk  = 0;
+  top->externalPins_ps2_data = 0;
+  top->externalPins_uart_rx  = 0;
   for (int i = 0; i < 10; i++) {
     contextp->timeInc(1);
-    top->clk = 0; top->eval(); if (tfp != NULL) tfp->dump(contextp->time());
+    top->clock = 0; top->eval(); if (tfp != NULL) tfp->dump(contextp->time());
     contextp->timeInc(1);
-    top->clk = 1; top->eval(); if (tfp != NULL) tfp->dump(contextp->time());
+    top->clock = 1; top->eval(); if (tfp != NULL) tfp->dump(contextp->time());
   }
-  top->rst = 0;
+  top->reset = 0;
 
   sdb_init(top, contextp, tfp);
   if (interactive) sdb_mainloop();

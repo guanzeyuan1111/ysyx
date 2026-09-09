@@ -6,18 +6,18 @@
 #include <cstdlib>
 #include <cstring>
 
-#include <Vtop.h>
+#include <VysyxSoCFull.h>
 #include <verilated.h>
 #include <verilated_fst_c.h>
 
 extern bool ebreak_flag;
 
-static Vtop *s_top;
+static VysyxSoCFull *s_top;
 static VerilatedContext *s_ctx;
 static VerilatedFstC *s_tfp;
 static bool s_wave_on = true;
 
-void sdb_init(Vtop *top, VerilatedContext *ctx, VerilatedFstC *tfp) {
+void sdb_init(VysyxSoCFull *top, VerilatedContext *ctx, VerilatedFstC *tfp) {
   s_top = top;
   s_ctx = ctx;
   s_tfp = tfp;
@@ -27,10 +27,10 @@ void sdb_set_wave(bool on) { s_wave_on = on; }
 
 static void exec_once(void) {
   s_ctx->timeInc(1);
-  s_top->clk = 0; s_top->eval();
+  s_top->clock = 0; s_top->eval();
   if (s_wave_on && s_tfp != NULL) s_tfp->dump(s_ctx->time());
   s_ctx->timeInc(1);
-  s_top->clk = 1; s_top->eval();
+  s_top->clock = 1; s_top->eval();
   if (s_wave_on && s_tfp != NULL) s_tfp->dump(s_ctx->time());
 }
 

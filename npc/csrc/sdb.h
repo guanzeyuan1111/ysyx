@@ -1,11 +1,11 @@
 #pragma once
 #include <cstdint>
 
-class Vtop;
+class VysyxSoCFull;
 class VerilatedContext;
 class VerilatedFstC;
 
-void sdb_init(Vtop *top, VerilatedContext *ctx, VerilatedFstC *tfp);
+void sdb_init(VysyxSoCFull *top, VerilatedContext *ctx, VerilatedFstC *tfp);
 void sdb_set_wave(bool on);
 void sdb_mainloop(void);
 void cpu_exec(uint64_t n);

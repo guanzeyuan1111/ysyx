@@ -1,4 +1,4 @@
-module EXU (
+module ysyx_23112027_exu (
   input  [31:0] rs1_val,
   input  [31:0] rs2_val,
   input  [31:0] imm,
