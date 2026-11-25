@@ -17,10 +17,12 @@ module ysyx_23112027_ifu (
   output        m_rready,
   input         m_rlast,
   input   [3:0] m_rid,
+  input   [1:0] m_rresp,
 
   output [31:0] pc,
   output [31:0] instruction,
-  output        instr_valid
+  output        instr_valid,
+  output        decerr
 );
   localparam S_FETCH  = 2'd0;
   localparam S_WAIT_R = 2'd1;
@@ -41,6 +43,8 @@ module ysyx_23112027_ifu (
   assign m_arvalid = ~rst && (state == S_FETCH);
   assign m_araddr  = pc_reg;
   assign m_rready  = (state == S_WAIT_R);
+
+  assign decerr = (state == S_WAIT_R) && m_rvalid && m_rlast && (m_rresp == 2'b11);
 
   always @(posedge clk) begin
     if (rst) begin

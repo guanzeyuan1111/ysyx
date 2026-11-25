@@ -24,17 +24,25 @@ static uint8_t *pmem = NULL;
 static uint8_t pmem[CONFIG_MSIZE] PG_ALIGN = {};
 #endif
 
-uint8_t* guest_to_host(paddr_t paddr) { return pmem + paddr - CONFIG_MBASE; }
+/* ysyxSoC memory regions: MROM (read-only) and SRAM (writable) */
+#define MROM_BASE 0x20000000u
+#define MROM_SIZE 0x1000u
+#define SRAM_BASE 0x0f000000u
+#define SRAM_SIZE 0x2000u
+
+static uint8_t mrom[MROM_SIZE] PG_ALIGN = {};
+static uint8_t sram[SRAM_SIZE] PG_ALIGN = {};
+
+static inline bool in_mrom(paddr_t addr) { return addr - MROM_BASE < MROM_SIZE; }
+static inline bool in_sram(paddr_t addr) { return addr - SRAM_BASE < SRAM_SIZE; }
+
+uint8_t* guest_to_host(paddr_t paddr) {
+  if (in_pmem(paddr)) return pmem + paddr - CONFIG_MBASE;
+  if (in_mrom(paddr)) return mrom + paddr - MROM_BASE;
+  if (in_sram(paddr)) return sram + paddr - SRAM_BASE;
+  return NULL;
+}
 paddr_t host_to_guest(uint8_t *haddr) { return haddr - pmem + CONFIG_MBASE; }
-
-static word_t pmem_read(paddr_t addr, int len) {
-  word_t ret = host_read(guest_to_host(addr), len);
-  return ret;
-}
-
-static void pmem_write(paddr_t addr, int len, word_t data) {
-  host_write(guest_to_host(addr), len, data);
-}
 
 static void out_of_bound(paddr_t addr) {
   panic("address = " FMT_PADDR " is out of bound of pmem [" FMT_PADDR ", " FMT_PADDR "] at pc = " FMT_WORD,
@@ -48,16 +56,19 @@ void init_mem() {
 #endif
   IFDEF(CONFIG_MEM_RANDOM, memset(pmem, rand(), CONFIG_MSIZE));
   Log("physical memory area [" FMT_PADDR ", " FMT_PADDR "]", PMEM_LEFT, PMEM_RIGHT);
+  Log("MROM area [" FMT_PADDR ", " FMT_PADDR "]", (paddr_t)MROM_BASE, (paddr_t)(MROM_BASE + MROM_SIZE - 1));
+  Log("SRAM area [" FMT_PADDR ", " FMT_PADDR "]", (paddr_t)SRAM_BASE, (paddr_t)(SRAM_BASE + SRAM_SIZE - 1));
 }
 
 word_t paddr_read(paddr_t addr, int len) {
-  if (likely(in_pmem(addr))) {
+  uint8_t *haddr = guest_to_host(addr);
+  if (likely(haddr != NULL)) {
 #ifdef CONFIG_MTRACE_COND
     if (MTRACE_COND) {
       printf("R " FMT_WORD " " FMT_PADDR " %d\n", cpu.pc, addr, len);
     }
 #endif
-    return pmem_read(addr, len);
+    return host_read(haddr, len);
   }
   IFDEF(CONFIG_DEVICE, return mmio_read(addr, len));
   out_of_bound(addr);
@@ -65,13 +76,17 @@ word_t paddr_read(paddr_t addr, int len) {
 }
 
 void paddr_write(paddr_t addr, int len, word_t data) {
-  if (likely(in_pmem(addr))) {
+  if (unlikely(in_mrom(addr))) {
+    panic("write MROM at " FMT_PADDR " with pc = " FMT_WORD, addr, cpu.pc);
+  }
+  uint8_t *haddr = guest_to_host(addr);
+  if (likely(haddr != NULL)) {
 #ifdef CONFIG_MTRACE_COND
     if (MTRACE_COND) {
       printf("W " FMT_WORD " " FMT_PADDR " %d " FMT_WORD "\n", cpu.pc, addr, len, data);
     }
 #endif
-    pmem_write(addr, len, data);
+    host_write(haddr, len, data);
     return;
   }
   IFDEF(CONFIG_DEVICE, mmio_write(addr, len, data); return);

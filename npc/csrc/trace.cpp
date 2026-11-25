@@ -68,15 +68,14 @@ static void disassemble(char *str, int size, uint32_t pc, uint32_t inst) {
 
 /* Fired by the RTL once per instruction, when it enters the execution
  * phase of the multi-cycle core (gated by instr_valid in top.v); pc and
- * inst stay stable for the whole execution window of that instruction,
- * so the dedup below additionally guards against re-evaluations of the
- * combinational trigger within the same cycle. */
-extern "C" void trace_inst(int pc, int inst) {
-  static int last_pc = -1;
-  static int last_inst = -1;
-  if (last_pc == pc && last_inst == inst) return;
-  last_pc = pc;
-  last_inst = inst;
+ * inst stay stable for the whole execution window of that instruction.
+ * seq is the RTL's per-instruction sequence number, used to tell a
+ * re-evaluation/stall of the same dynamic instruction (same seq) from a
+ * genuinely new instruction with the same pc/encoding (new seq). */
+extern "C" void trace_inst(int pc, int inst, int seq) {
+  static int last_seq = -1;
+  if (seq == last_seq) return;
+  last_seq = seq;
 
   if (itrace_on) {
     uint32_t uinst = (uint32_t)inst;
@@ -105,5 +104,5 @@ extern "C" void trace_inst(int pc, int inst) {
     }
   }
 
-  difftest_step((uint32_t)pc, (uint32_t)inst);
+  difftest_step((uint32_t)pc, (uint32_t)inst, (uint32_t)seq);
 }

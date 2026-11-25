@@ -6,8 +6,10 @@
 
 #include "difftest.h"
 
-#define PMEM_BASE 0x80000000u
-#define PMEM_SIZE (16 * 1024 * 1024u)
+#define MROM_BASE 0x20000000u
+#define MROM_SIZE 0x1000u
+#define SRAM_BASE 0x0f000000u
+#define SRAM_SIZE 0x2000u
 
 extern uint32_t gpr[16];
 extern bool ebreak_flag;
@@ -22,7 +24,7 @@ static bool difftest_on = false;
 static bool fail = false;
 static uint32_t fail_pc = 0;
 static bool first_step = true;
-static bool pending_skip = false;
+static uint32_t prev_inst = 0;
 
 static const char *reg_names[32] = {
   "x0", "ra", "sp", "gp", "tp", "t0", "t1", "t2",
@@ -41,6 +43,11 @@ static void difftest_skip(uint32_t pc) {
   ref_difftest_regcpy(&dut, DIFFTEST_TO_REF);
 }
 
+/* Addresses the reference design also models as memory: accesses to these
+ * are executed by REF; anything else (UART, CLINT, ...) is MMIO and skipped. */
+static inline bool in_mrom(uint32_t addr) { return addr - MROM_BASE < MROM_SIZE; }
+static inline bool in_sram(uint32_t addr) { return addr - SRAM_BASE < SRAM_SIZE; }
+
 /* Decode a load/store's effective address from the raw instruction.
  * All RV32E loads/stores use rs1 + imm addressing. */
 static bool inst_data_addr(uint32_t inst, uint32_t *addr_out) {
@@ -48,7 +55,7 @@ static bool inst_data_addr(uint32_t inst, uint32_t *addr_out) {
   uint32_t rs1 = (inst >> 15) & 0x1f;
   uint32_t rs1_val = (rs1 < 16) ? gpr[rs1] : 0;
   if (opcode == 0x03) {  /* load: I-type */
-    int32_t imm = (int32_t)(inst & 0xfff);
+    int32_t imm = (int32_t)(inst >> 20);
     if (imm & 0x800) imm |= ~0xfff;
     *addr_out = rs1_val + (uint32_t)imm;
     return true;
@@ -71,6 +78,17 @@ static bool inst_cycle_csr(uint32_t inst) {
   if (funct3 != 0x1 && funct3 != 0x2) return false; /* csrrw/csrrs */
   uint32_t csr = (inst >> 20) & 0xfff;
   return csr == 0xb00 || csr == 0xb80;            /* mcycle/mcycleh */
+}
+
+/* An access outside the memory regions modeled by REF (UART, CLINT, ...) */
+static bool inst_mmio(uint32_t inst) {
+  uint32_t addr;
+  return inst_data_addr(inst, &addr) && !in_mrom(addr) && !in_sram(addr);
+}
+
+static bool inst_ebreak(uint32_t inst) {
+  return (inst & 0x7f) == 0x73 && ((inst >> 7) & 0x1f) == 0 &&
+         ((inst >> 20) & 0xfff) == 1;
 }
 
 bool difftest_init(uint8_t *img, long img_size, bool enable) {
@@ -104,10 +122,10 @@ bool difftest_init(uint8_t *img, long img_size, bool enable) {
   }
 
   ref_difftest_init(0);
-  ref_difftest_memcpy(PMEM_BASE, img, img_size, DIFFTEST_TO_REF);
+  ref_difftest_memcpy(MROM_BASE, img, img_size, DIFFTEST_TO_REF);
 
   diff_cpu_state init = {};
-  init.pc = PMEM_BASE;
+  init.pc = MROM_BASE;
   ref_difftest_regcpy(&init, DIFFTEST_TO_REF);
 
   difftest_on = true;
@@ -122,19 +140,21 @@ bool difftest_init(uint8_t *img, long img_size, bool enable) {
  *
  * The REF model is kept one instruction behind: each call executes the
  * instruction REF currently points at (the one the DUT retired most
- * recently) and checks that REF lands exactly on the pc reported here. */
-void difftest_step(uint32_t pc, uint32_t inst) {
+ * recently, whose encoding is prev_inst) and checks that REF lands
+ * exactly on the pc reported here. */
+void difftest_step(uint32_t pc, uint32_t inst, uint32_t seq) {
   if (!difftest_on) return;
 
-  /* Dedup guard: RTL-level events may be re-evaluated several times
-   * within the cycle an instruction enters execution (and the DUT may
-   * hold an instruction across several cycles while an AXI access is in
-   * flight). Only the first fire for a given (pc, inst) is meaningful:
-   * replaying it would make REF execute the same instruction twice. */
-  static uint32_t last_pc = 0, last_inst = 0;
-  if (pc == last_pc && inst == last_inst) return;
-  last_pc = pc;
-  last_inst = inst;
+  /* Dedup guard: the RTL-level trigger is level-based, so the same
+   * dynamic instruction is reported several times (multiple cycles in
+   * execution while an AXI access is in flight, plus re-evaluations of
+   * the combinational block within one cycle). seq is assigned by the
+   * RTL per dynamic instruction, so a repeat of the same seq means the
+   * same execution and must be ignored, while a new seq is a genuinely
+   * new instruction -- even if it has the same pc/encoding (self-loop). */
+  static uint32_t last_seq = 0xffffffffu;
+  if (seq == last_seq) return;
+  last_seq = seq;
 
   /* The first callback fires when the first instruction (at the reset
    * vector) is fetched and about to execute; the DUT is still in its
@@ -143,36 +163,19 @@ void difftest_step(uint32_t pc, uint32_t inst) {
   if (first_step) {
     first_step = false;
     difftest_skip(pc);
+    prev_inst = inst;
     return;
   }
 
-  uint32_t maddr;
-  bool mmio = inst_data_addr(inst, &maddr) &&
-              (maddr < PMEM_BASE || maddr >= PMEM_BASE + PMEM_SIZE);
-  bool cycle_csr = inst_cycle_csr(inst);
-
-  /* The previous instruction was skipped (MMIO/out-of-bounds access):
-   * the DUT has committed it since (its effects are fully visible in the
-   * register mirror now), so resync REF to the DUT state here. */
-  if (pending_skip) {
-    pending_skip = false;
+  /* REF is one instruction behind: at this callback it points at the DUT
+   * instruction that just retired (prev_inst). Decide whether REF may
+   * execute it based on that instruction itself, so the skip decision and
+   * the skipped instruction always match. */
+  if (inst_mmio(prev_inst) || inst_cycle_csr(prev_inst) || inst_ebreak(prev_inst)) {
+    /* Device/CSR/halt: do not execute it in REF, just absorb the DUT state
+     * (which already includes its register effects). */
     difftest_skip(pc);
-    /* If the current instruction is also an MMIO/out-of-bounds access,
-     * REF must not execute it either; keep the skip pending. */
-    if (mmio || cycle_csr) pending_skip = true;
-    return;
-  }
-
-  /* ebreak: DUT halts here, REF must not execute it. */
-  if ((inst & 0x7f) == 0x73 && ((inst >> 7) & 0x1f) == 0 &&
-      ((inst >> 20) & 0xfff) == 1) {
-    return;
-  }
-
-  /* This instruction accesses data outside pmem (MMIO or out-of-bounds):
-   * REF would assert on it, defer a resync to the next callback. */
-  if (mmio || cycle_csr) {
-    pending_skip = true;
+    prev_inst = inst;
     return;
   }
 
@@ -214,4 +217,6 @@ void difftest_step(uint32_t pc, uint32_t inst) {
     fail_pc = pc;
     ebreak_flag = true;
   }
+
+  prev_inst = inst;
 }

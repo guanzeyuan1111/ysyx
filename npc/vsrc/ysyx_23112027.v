@@ -64,7 +64,7 @@ module ysyx_23112027 (
   output        io_slave_rlast
 );
   import "DPI-C" function void ebreak(input int a0, input int pc);
-  import "DPI-C" function void trace_inst(input int pc, input int inst);
+  import "DPI-C" function void trace_inst(input int pc, input int inst, input int seq);
   import "DPI-C" function void axi_decerr(input int pc, input int addr);
 
   wire [31:0] instruction, pc, next_pc;
@@ -99,6 +99,16 @@ module ysyx_23112027 (
   wire        csr_we_eff = csr_we && instr_valid;
   wire        ecall_eff  = is_ecall && instr_valid;
 
+  /* Sequence number of the dynamic instruction currently in execution;
+   * incremented once per committed instruction so that software can tell
+   * a re-evaluation/stall of the same instruction from a new execution
+   * of the same static instruction (e.g. a self-loop). */
+  reg [31:0] instr_seq;
+  always @(posedge clock) begin
+    if (reset) instr_seq <= 32'b0;
+    else if (commit_ok) instr_seq <= instr_seq + 32'd1;
+  end
+
   wire [31:0] ifu_araddr;
   wire  [3:0] ifu_arid;
   wire  [7:0] ifu_arlen;
@@ -110,6 +120,7 @@ module ysyx_23112027 (
   wire        ifu_rlast;
   wire  [3:0] ifu_rid;
   wire  [1:0] ifu_rresp;
+  wire        ifu_decerr;
 
   wire [31:0] lsu_araddr;
   wire  [3:0] lsu_arid;
@@ -244,9 +255,11 @@ module ysyx_23112027 (
     .m_rready(ifu_rready),
     .m_rlast(ifu_rlast),
     .m_rid(ifu_rid),
+    .m_rresp(ifu_rresp),
     .pc(pc),
     .instruction(instruction),
-    .instr_valid(instr_valid)
+    .instr_valid(instr_valid),
+    .decerr(ifu_decerr)
   );
 
   ysyx_23112027_xbar u_xbar (
@@ -528,10 +541,11 @@ module ysyx_23112027 (
   always @(*) begin
     if (!reset) begin
       if (instr_valid) begin
-        trace_inst(pc, instruction);
+        trace_inst(pc, instruction, instr_seq);
         if (is_ebreak) ebreak(a0, pc);
       end
       if (instr_valid && lsu_decerr) axi_decerr(pc, alu_result);
+      if (ifu_decerr) axi_decerr(pc, pc);
     end
   end
 endmodule

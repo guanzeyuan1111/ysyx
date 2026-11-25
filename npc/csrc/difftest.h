@@ -13,7 +13,7 @@ struct diff_cpu_state {
 };
 
 bool difftest_init(uint8_t *img, long img_size, bool enable);
-void difftest_step(uint32_t pc, uint32_t inst);
+void difftest_step(uint32_t pc, uint32_t inst, uint32_t seq);
 bool difftest_failed(void);
 uint32_t difftest_fail_pc(void);
 

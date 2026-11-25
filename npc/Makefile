@@ -6,7 +6,7 @@ YSYXSOC_HOME ?= $(abspath ../ysyxSoC)
 VERILATOR = verilator
 VERILATOR_CFLAGS += -MMD --build -cc --trace-fst \
 				-O3 --x-assign fast --x-initial fast --noassert \
-				--timescale "1ns/1ns" --no-timing
+				--timescale "1ns/1ns" --no-timing --autoflush
 
 BUILD_DIR = ./build
 OBJ_DIR = $(BUILD_DIR)/obj_dir
@@ -16,7 +16,7 @@ SDB      ?= 0
 ITRACE   ?= 0
 FTRACE   ?= 0
 DIFFTEST ?= 0
-WAVE     ?= 1
+WAVE     ?= 0
 
 RUN_FLAGS = $(if $(filter 1,$(SDB)),-i)      \
             $(if $(filter 1,$(ITRACE)),-t)   \
@@ -51,8 +51,10 @@ $(BIN): $(VSRCS) $(CSRCS)
 all: default
 
 # make run 直接启动 SoC 仿真(用 SDB/ITRACE/FTRACE/DIFFTEST/WAVE 控制行为)
+# 必须通过 PROG 指定要运行的 MROM 镜像
 run: $(BIN)
-	@$^ $(RUN_FLAGS)
+	@test -n "$(PROG)" || { echo "Usage: make run PROG=<mrom.bin>"; exit 1; }
+	@$(BIN) -b $(PROG) $(RUN_FLAGS)
 
 commit:
 	git add .
