@@ -24,22 +24,29 @@ static uint8_t *pmem = NULL;
 static uint8_t pmem[CONFIG_MSIZE] PG_ALIGN = {};
 #endif
 
-/* ysyxSoC memory regions: MROM (read-only) and SRAM (writable) */
+/* ysyxSoC memory regions */
 #define MROM_BASE 0x20000000u
 #define MROM_SIZE 0x1000u
 #define SRAM_BASE 0x0f000000u
 #define SRAM_SIZE 0x2000u
+#define FLASH_BASE 0x30000000u
+#define FLASH_WINDOW_SIZE 0x10000000u
+#define FLASH_SIZE 0x01000000u
 
 static uint8_t mrom[MROM_SIZE] PG_ALIGN = {};
 static uint8_t sram[SRAM_SIZE] PG_ALIGN = {};
+static uint8_t flash[FLASH_SIZE] PG_ALIGN = {};
 
 static inline bool in_mrom(paddr_t addr) { return addr - MROM_BASE < MROM_SIZE; }
 static inline bool in_sram(paddr_t addr) { return addr - SRAM_BASE < SRAM_SIZE; }
+static inline bool in_flash(paddr_t addr) { return addr - FLASH_BASE < FLASH_WINDOW_SIZE; }
 
 uint8_t* guest_to_host(paddr_t paddr) {
   if (in_pmem(paddr)) return pmem + paddr - CONFIG_MBASE;
   if (in_mrom(paddr)) return mrom + paddr - MROM_BASE;
   if (in_sram(paddr)) return sram + paddr - SRAM_BASE;
+  // XIP uses a 24-bit chip address within the larger SoC window.
+  if (in_flash(paddr)) return flash + ((paddr - FLASH_BASE) & (FLASH_SIZE - 1));
   return NULL;
 }
 paddr_t host_to_guest(uint8_t *haddr) { return haddr - pmem + CONFIG_MBASE; }
@@ -58,6 +65,7 @@ void init_mem() {
   Log("physical memory area [" FMT_PADDR ", " FMT_PADDR "]", PMEM_LEFT, PMEM_RIGHT);
   Log("MROM area [" FMT_PADDR ", " FMT_PADDR "]", (paddr_t)MROM_BASE, (paddr_t)(MROM_BASE + MROM_SIZE - 1));
   Log("SRAM area [" FMT_PADDR ", " FMT_PADDR "]", (paddr_t)SRAM_BASE, (paddr_t)(SRAM_BASE + SRAM_SIZE - 1));
+  Log("Flash window [" FMT_PADDR ", " FMT_PADDR "]", (paddr_t)FLASH_BASE, (paddr_t)(FLASH_BASE + FLASH_WINDOW_SIZE - 1));
 }
 
 word_t paddr_read(paddr_t addr, int len) {
@@ -78,6 +86,9 @@ word_t paddr_read(paddr_t addr, int len) {
 void paddr_write(paddr_t addr, int len, word_t data) {
   if (unlikely(in_mrom(addr))) {
     panic("write MROM at " FMT_PADDR " with pc = " FMT_WORD, addr, cpu.pc);
+  }
+  if (unlikely(in_flash(addr))) {
+    panic("write Flash at " FMT_PADDR " with pc = " FMT_WORD, addr, cpu.pc);
   }
   uint8_t *haddr = guest_to_host(addr);
   if (likely(haddr != NULL)) {

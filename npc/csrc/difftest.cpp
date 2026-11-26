@@ -10,6 +10,10 @@
 #define MROM_SIZE 0x1000u
 #define SRAM_BASE 0x0f000000u
 #define SRAM_SIZE 0x2000u
+#define FLASH_BASE 0x30000000u
+#define FLASH_WINDOW_SIZE 0x10000000u
+#define PSRAM_BASE 0x80000000u
+#define PSRAM_SIZE 0x00400000u
 
 extern uint32_t gpr[16];
 extern bool ebreak_flag;
@@ -24,7 +28,7 @@ static bool difftest_on = false;
 static bool fail = false;
 static uint32_t fail_pc = 0;
 static bool first_step = true;
-static uint32_t prev_inst = 0;
+static bool prev_skip = false;
 
 static const char *reg_names[32] = {
   "x0", "ra", "sp", "gp", "tp", "t0", "t1", "t2",
@@ -47,6 +51,8 @@ static void difftest_skip(uint32_t pc) {
  * are executed by REF; anything else (UART, CLINT, ...) is MMIO and skipped. */
 static inline bool in_mrom(uint32_t addr) { return addr - MROM_BASE < MROM_SIZE; }
 static inline bool in_sram(uint32_t addr) { return addr - SRAM_BASE < SRAM_SIZE; }
+static inline bool in_flash(uint32_t addr) { return addr - FLASH_BASE < FLASH_WINDOW_SIZE; }
+static inline bool in_psram(uint32_t addr) { return addr - PSRAM_BASE < PSRAM_SIZE; }
 
 /* Decode a load/store's effective address from the raw instruction.
  * All RV32E loads/stores use rs1 + imm addressing. */
@@ -80,10 +86,11 @@ static bool inst_cycle_csr(uint32_t inst) {
   return csr == 0xb00 || csr == 0xb80;            /* mcycle/mcycleh */
 }
 
-/* An access outside the memory regions modeled by REF (UART, CLINT, ...) */
+/* Flash writes are rejected by the XIP bridge and do not modify memory. */
 static bool inst_mmio(uint32_t inst) {
   uint32_t addr;
-  return inst_data_addr(inst, &addr) && !in_mrom(addr) && !in_sram(addr);
+  return inst_data_addr(inst, &addr) && !in_mrom(addr) && !in_sram(addr) && !in_psram(addr) &&
+      (!in_flash(addr) || (inst & 0x7f) == 0x23);
 }
 
 static bool inst_ebreak(uint32_t inst) {
@@ -91,11 +98,7 @@ static bool inst_ebreak(uint32_t inst) {
          ((inst >> 20) & 0xfff) == 1;
 }
 
-bool difftest_init(uint8_t *img, long img_size, bool enable) {
-  if (!enable) {
-    printf("difftest: disabled\n");
-    return false;
-  }
+bool difftest_init(uint8_t *flash, size_t flash_size, uint8_t *psram, size_t psram_size) {
   const char *nemu_home = getenv("NEMU_HOME");
   if (nemu_home == NULL) {
     fprintf(stderr, "difftest: NEMU_HOME is not set, difftest disabled\n");
@@ -122,10 +125,11 @@ bool difftest_init(uint8_t *img, long img_size, bool enable) {
   }
 
   ref_difftest_init(0);
-  ref_difftest_memcpy(MROM_BASE, img, img_size, DIFFTEST_TO_REF);
+  ref_difftest_memcpy(FLASH_BASE, flash, flash_size, DIFFTEST_TO_REF);
+  ref_difftest_memcpy(PSRAM_BASE, psram, psram_size, DIFFTEST_TO_REF);
 
   diff_cpu_state init = {};
-  init.pc = MROM_BASE;
+  init.pc = FLASH_BASE;
   ref_difftest_regcpy(&init, DIFFTEST_TO_REF);
 
   difftest_on = true;
@@ -140,7 +144,7 @@ bool difftest_init(uint8_t *img, long img_size, bool enable) {
  *
  * The REF model is kept one instruction behind: each call executes the
  * instruction REF currently points at (the one the DUT retired most
- * recently, whose encoding is prev_inst) and checks that REF lands
+ * recently) and checks that REF lands
  * exactly on the pc reported here. */
 void difftest_step(uint32_t pc, uint32_t inst, uint32_t seq) {
   if (!difftest_on) return;
@@ -156,26 +160,32 @@ void difftest_step(uint32_t pc, uint32_t inst, uint32_t seq) {
   if (seq == last_seq) return;
   last_seq = seq;
 
+  // Classify the current instruction before it can overwrite its base register.
+  const bool skip = inst_mmio(inst) || inst_cycle_csr(inst) || inst_ebreak(inst);
+
   /* The first callback fires when the first instruction (at the reset
    * vector) is fetched and about to execute; the DUT is still in its
    * reset state and REF was already initialized to the same state, just
    * resync it. */
   if (first_step) {
     first_step = false;
+    if (pc != FLASH_BASE) {
+      fprintf(stderr, "difftest: expected reset PC 0x%08x, got 0x%08x\n", FLASH_BASE, pc);
+      fail = true;
+      fail_pc = pc;
+      ebreak_flag = true;
+      return;
+    }
     difftest_skip(pc);
-    prev_inst = inst;
+    prev_skip = skip;
     return;
   }
 
-  /* REF is one instruction behind: at this callback it points at the DUT
-   * instruction that just retired (prev_inst). Decide whether REF may
-   * execute it based on that instruction itself, so the skip decision and
-   * the skipped instruction always match. */
-  if (inst_mmio(prev_inst) || inst_cycle_csr(prev_inst) || inst_ebreak(prev_inst)) {
+  if (prev_skip) {
     /* Device/CSR/halt: do not execute it in REF, just absorb the DUT state
      * (which already includes its register effects). */
     difftest_skip(pc);
-    prev_inst = inst;
+    prev_skip = skip;
     return;
   }
 
@@ -218,5 +228,5 @@ void difftest_step(uint32_t pc, uint32_t inst, uint32_t seq) {
     ebreak_flag = true;
   }
 
-  prev_inst = inst;
+  prev_skip = skip;
 }

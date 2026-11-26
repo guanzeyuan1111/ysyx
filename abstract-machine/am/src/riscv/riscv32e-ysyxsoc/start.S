@@ -3,10 +3,10 @@
 .type _start, @function
 
 _start:
-  /* copy .data from MROM (LMA) to SRAM (VMA) */
-  la a0, _data_lma
-  la a1, _data_vma
-  la a2, _data_end
+  /* Copy the loadable sections that the linker placed in RAM. */
+  la a0, _boot_copy_lma
+  la a1, _boot_copy_start
+  la a2, _boot_copy_end
 1:
   bgeu a1, a2, 2f
   lw t0, 0(a0)

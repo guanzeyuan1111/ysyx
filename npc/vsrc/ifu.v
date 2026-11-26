@@ -27,6 +27,7 @@ module ysyx_23112027_ifu (
   localparam S_FETCH  = 2'd0;
   localparam S_WAIT_R = 2'd1;
   localparam S_EXEC   = 2'd2;
+  localparam [31:0] RESET_PC = 32'h30000000;
 
   reg [1:0]  state;
   reg [31:0] pc_reg;
@@ -49,7 +50,7 @@ module ysyx_23112027_ifu (
   always @(posedge clk) begin
     if (rst) begin
       state     <= S_FETCH;
-      pc_reg    <= 32'h20000000;
+      pc_reg    <= RESET_PC;
       instr_reg <= 32'b0;
     end else begin
       case (state)

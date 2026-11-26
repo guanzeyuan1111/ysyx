@@ -4,6 +4,7 @@ COMMON_CFLAGS += -march=rv32e_zicsr -mabi=ilp32e  # overwrite
 LDFLAGS       += -melf32lriscv                    # overwrite
 
 AM_SRCS := riscv/riscv32e-ysyxsoc/start.S \
+           riscv/riscv32e-ysyxsoc/fsbl.S \
            riscv/riscv32e-ysyxsoc/trm.c \
            riscv/riscv32e-ysyxsoc/ioe.c \
            riscv/riscv32e-ysyxsoc/timer.c \
@@ -20,8 +21,21 @@ AM_SRCS += riscv/riscv32e-ysyxsoc/libgcc/div.S \
            riscv/riscv32e-ysyxsoc/libgcc/unused.c
 
 CFLAGS    += -fdata-sections -ffunction-sections
+YSYXSOC_EXEC ?= flash
+YSYXSOC_BOOT_ENTRY = _start
+ifeq ($(YSYXSOC_EXEC),flash)
 LDSCRIPTS += $(AM_HOME)/am/src/riscv/riscv32e-ysyxsoc/linker.ld
-LDFLAGS   += --gc-sections -e _start
+else ifneq ($(filter sram psram,$(YSYXSOC_EXEC)),)
+ifeq ($(YSYXSOC_EXEC),psram)
+LDFLAGS += --defsym=__run_in_psram=1 -u _fsbl_start
+YSYXSOC_BOOT_ENTRY = _fsbl_start
+endif
+LDSCRIPTS += $(AM_HOME)/am/src/riscv/riscv32e-ysyxsoc/linker-ram.ld
+IMAGE_REL := $(IMAGE_REL)-$(YSYXSOC_EXEC)
+else
+$(error YSYXSOC_EXEC must be flash, sram or psram)
+endif
+LDFLAGS   += --gc-sections -e $(YSYXSOC_BOOT_ENTRY)
 
 MAINARGS_MAX_LEN = 64
 MAINARGS_PLACEHOLDER = the_insert-arg_rule_in_Makefile_will_insert_mainargs_here
@@ -35,7 +49,7 @@ insert-arg: image
 image: image-dep
 	@$(OBJDUMP) -d $(IMAGE).elf > $(IMAGE).txt
 	@echo + OBJCOPY "->" $(IMAGE_REL).bin
-	@$(OBJCOPY) -S -O binary --only-section=.text --only-section=.rodata --only-section=.data $(IMAGE).elf $(IMAGE).bin
+	@$(OBJCOPY) -S -O binary --only-section=.boot --only-section=.ssbl --only-section=.text --only-section=.rodata --only-section=.data $(IMAGE).elf $(IMAGE).bin
 
 run: insert-arg
 	$(MAKE) -C $(NPC_HOME) run PROG=$(IMAGE).bin

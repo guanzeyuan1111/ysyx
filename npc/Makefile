@@ -51,10 +51,10 @@ $(BIN): $(VSRCS) $(CSRCS)
 all: default
 
 # make run 直接启动 SoC 仿真(用 SDB/ITRACE/FTRACE/DIFFTEST/WAVE 控制行为)
-# 必须通过 PROG 指定要运行的 MROM 镜像
+# PROG 指定 Flash 启动镜像。
 run: $(BIN)
-	@test -n "$(PROG)" || { echo "Usage: make run PROG=<mrom.bin>"; exit 1; }
-	@$(BIN) -b $(PROG) $(RUN_FLAGS)
+	@test -n "$(PROG)" || { echo "Usage: make run PROG=<flash.bin>"; exit 1; }
+	@$(BIN) --flash "$(PROG)" $(RUN_FLAGS)
 
 commit:
 	git add .

@@ -13,13 +13,13 @@
 #include "ftrace.h"
 #include "difftest.h"
 
-#define PMEM_SIZE (16 * 1024 * 1024)
-#define BASE_ADDR 0x80000000u
+#define PSRAM_BASE 0x80000000u
+#define PSRAM_SIZE (4 * 1024 * 1024)
 #define MROM_BASE 0x20000000u
 #define MROM_SIZE (4 * 1024)
 #define FLASH_SIZE (16 * 1024 * 1024)
 
-static uint8_t pmem[PMEM_SIZE];
+static uint8_t psram[PSRAM_SIZE];
 static uint8_t mrom[MROM_SIZE];
 static uint8_t flash[FLASH_SIZE];
 bool ebreak_flag = false;
@@ -47,6 +47,14 @@ extern "C" void set_gpr(int index, int value) {
   if (index > 0 && index < 16) gpr[index] = (uint32_t)value;
 }
 
+extern "C" uint8_t psram_read(uint32_t addr) {
+  return psram[addr & (PSRAM_SIZE - 1)];
+}
+
+extern "C" void psram_write(uint32_t addr, uint8_t data) {
+  psram[addr & (PSRAM_SIZE - 1)] = data;
+}
+
 extern "C" void flash_read(int32_t addr, int32_t *data) {
   uint32_t off = (uint32_t)addr & ~0x3u;
   if (off + 4 <= FLASH_SIZE) {
@@ -69,10 +77,10 @@ extern "C" void mrom_read(int32_t addr, int32_t *data) {
 }
 
 static uint32_t pmem_word(uint32_t addr) {
-  addr = (addr - BASE_ADDR) & ~0x3u;
-  if (addr + 3 >= PMEM_SIZE) return 0;
+  addr = (addr - PSRAM_BASE) & ~0x3u;
+  if (addr >= PSRAM_SIZE) return 0;
   uint32_t data;
-  memcpy(&data, pmem + addr, 4);
+  memcpy(&data, psram + addr, 4);
   return data;
 }
 
@@ -100,21 +108,9 @@ static size_t load_inst(const char *filename) {
     fprintf(stderr, "Warning: cannot open %s\n", filename);
     return 0;
   }
-  size_t n = fread(pmem, 1, PMEM_SIZE, f);
+  size_t n = fread(psram, 1, sizeof(psram), f);
   fclose(f);
   printf("Loaded %zu bytes from %s\n", n, filename);
-  return n;
-}
-
-static size_t load_mrom(const char *filename) {
-  FILE *f = fopen(filename, "rb");
-  if (!f) {
-    fprintf(stderr, "Warning: cannot open %s\n", filename);
-    return 0;
-  }
-  size_t n = fread(mrom, 1, MROM_SIZE, f);
-  fclose(f);
-  printf("Loaded %zu bytes into MROM from %s\n", n, filename);
   return n;
 }
 
@@ -126,14 +122,28 @@ static void init_flash(void) {
   printf("Initialized %d bytes of flash\n", FLASH_SIZE);
 }
 
-int main(int argc, char **argv) {
-  Verilated::commandArgs(argc, argv);
-  VerilatedContext *contextp = new VerilatedContext;
-  contextp->commandArgs(argc, argv);
+static bool load_flash_image(const char *filename) {
+  FILE *f = fopen(filename, "rb");
+  if (!f) {
+    perror(filename);
+    return false;
+  }
+  size_t n = fread(flash, 1, sizeof(flash), f);
+  bool valid = n > 0 && fgetc(f) == EOF && !ferror(f);
+  fclose(f);
+  if (!valid) {
+    fprintf(stderr, "Invalid Flash image %s (expected 1 to %zu readable bytes)\n",
+        filename, sizeof(flash));
+    return false;
+  }
+  printf("Loaded %zu bytes into Flash from %s\n", n, filename);
+  return true;
+}
 
+int main(int argc, char **argv) {
   const char *prog_path = NULL;
   const char *elf_path = NULL;
-  const char *mrom_path = NULL;
+  const char *flash_path = NULL;
   bool interactive = false;
   bool itrace_on = false;
   bool ftrace_on = false;
@@ -147,7 +157,13 @@ int main(int argc, char **argv) {
       else if (strcmp(argv[i], "-d") == 0) difftest_on = true;
       else if (strcmp(argv[i], "-w") == 0) wave_on = true;
       else if (strcmp(argv[i], "-W") == 0) wave_on = false;
-      else if (strcmp(argv[i], "-b") == 0 && i + 1 < argc) mrom_path = argv[++i];
+      else if (strcmp(argv[i], "--flash") == 0) {
+        if (i + 1 == argc) {
+          fprintf(stderr, "--flash requires an image path\n");
+          return 1;
+        }
+        flash_path = argv[++i];
+      }
       continue;
     }
     if (argv[i][0] != '+') {
@@ -155,6 +171,25 @@ int main(int argc, char **argv) {
       else if (elf_path == NULL) elf_path = argv[i];
     }
   }
+
+  if (flash_path == NULL) {
+    fprintf(stderr, "A Flash boot image is required: --flash <flash.bin>\n");
+    return 1;
+  }
+
+  if (prog_path != NULL) load_inst(prog_path);
+  init_flash();
+  if (!load_flash_image(flash_path)) return 1;
+
+  if (difftest_on) {
+    if (!difftest_init(flash, sizeof(flash), psram, sizeof(psram))) return 1;
+  } else {
+    printf("difftest: disabled\n");
+  }
+
+  Verilated::commandArgs(argc, argv);
+  VerilatedContext *contextp = new VerilatedContext;
+  contextp->commandArgs(argc, argv);
 
   set_trace_on(itrace_on);
   set_ftrace_on(ftrace_on);
@@ -171,13 +206,6 @@ int main(int argc, char **argv) {
     tfp->open("sim.fst");
   }
   sdb_set_wave(wave_on);
-
-  size_t mrom_size = 0;
-  if (mrom_path != NULL) mrom_size = load_mrom(mrom_path);
-  if (prog_path != NULL) load_inst(prog_path);
-  init_flash();
-
-  difftest_init(mrom, (long)mrom_size, difftest_on);
 
   top->reset = 1;
   top->clock = 0;
@@ -224,5 +252,5 @@ int main(int argc, char **argv) {
   delete tfp;
   delete top;
   delete contextp;
-  return 0;
+  return ebreak_flag && get_halt_a0() != 0 ? 1 : 0;
 }
