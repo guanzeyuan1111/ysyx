@@ -3,10 +3,10 @@ ENTRY(_start)
 MEMORY {
   flash (rx) : ORIGIN = 0x30000000, LENGTH = 16M
   sram (rwx) : ORIGIN = 0x0f000000, LENGTH = 8K
-  ssbl (rx)  : ORIGIN = DEFINED(__run_in_psram) ? ORIGIN(sram) : ORIGIN(flash),
-               LENGTH = DEFINED(__run_in_psram) ? 1K : LENGTH(flash)
-  ram (rwx) : ORIGIN = DEFINED(__run_in_psram) ? 0x80000000 : ORIGIN(sram),
-              LENGTH = DEFINED(__run_in_psram) ? 4M : LENGTH(sram) - 4K
+  ssbl (rx)  : ORIGIN = (DEFINED(__run_in_psram) || DEFINED(__run_in_sdram)) ? ORIGIN(sram) : ORIGIN(flash),
+               LENGTH = (DEFINED(__run_in_psram) || DEFINED(__run_in_sdram)) ? 1K : LENGTH(flash)
+  ram (rwx) : ORIGIN = DEFINED(__run_in_sdram) ? 0xa0000000 : (DEFINED(__run_in_psram) ? 0x80000000 : ORIGIN(sram)),
+              LENGTH = DEFINED(__run_in_sdram) ? 128M : (DEFINED(__run_in_psram) ? 4M : LENGTH(sram) - 4K)
 }
 
 SECTIONS {

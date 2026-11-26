@@ -21,20 +21,28 @@ AM_SRCS += riscv/riscv32e-ysyxsoc/libgcc/div.S \
            riscv/riscv32e-ysyxsoc/libgcc/unused.c
 
 CFLAGS    += -fdata-sections -ffunction-sections
+# Programs under the workbench's am-kernels checkout use the SDRAM boot layout.
+ifneq ($(filter $(addsuffix /%,$(realpath $(AM_HOME)/../am-kernels)),$(realpath $(WORK_DIR))),)
+YSYXSOC_EXEC ?= sdram
+ifneq ($(YSYXSOC_EXEC),sdram)
+$(error am-kernels on ysyxSoC requires YSYXSOC_EXEC=sdram)
+endif
+endif
 YSYXSOC_EXEC ?= flash
 YSYXSOC_BOOT_ENTRY = _start
 ifeq ($(YSYXSOC_EXEC),flash)
-LDSCRIPTS += $(AM_HOME)/am/src/riscv/riscv32e-ysyxsoc/linker.ld
-else ifneq ($(filter sram psram,$(YSYXSOC_EXEC)),)
-ifeq ($(YSYXSOC_EXEC),psram)
-LDFLAGS += --defsym=__run_in_psram=1 -u _fsbl_start
+YSYXSOC_LDSCRIPT ?= $(AM_HOME)/am/src/riscv/riscv32e-ysyxsoc/linker.ld
+else ifneq ($(filter sram psram sdram,$(YSYXSOC_EXEC)),)
+ifneq ($(filter psram sdram,$(YSYXSOC_EXEC)),)
+LDFLAGS += --defsym=__run_in_$(YSYXSOC_EXEC)=1 -u _fsbl_start
 YSYXSOC_BOOT_ENTRY = _fsbl_start
 endif
-LDSCRIPTS += $(AM_HOME)/am/src/riscv/riscv32e-ysyxsoc/linker-ram.ld
+YSYXSOC_LDSCRIPT ?= $(AM_HOME)/am/src/riscv/riscv32e-ysyxsoc/linker-ram.ld
 IMAGE_REL := $(IMAGE_REL)-$(YSYXSOC_EXEC)
 else
-$(error YSYXSOC_EXEC must be flash, sram or psram)
+$(error YSYXSOC_EXEC must be flash, sram, psram or sdram)
 endif
+LDSCRIPTS += $(YSYXSOC_LDSCRIPT)
 LDFLAGS   += --gc-sections -e $(YSYXSOC_BOOT_ENTRY)
 
 MAINARGS_MAX_LEN = 64
