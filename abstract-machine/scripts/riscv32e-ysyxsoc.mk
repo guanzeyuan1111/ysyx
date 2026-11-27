@@ -9,6 +9,7 @@ AM_SRCS := riscv/riscv32e-ysyxsoc/start.S \
            riscv/riscv32e-ysyxsoc/ioe.c \
            riscv/riscv32e-ysyxsoc/timer.c \
            riscv/riscv32e-ysyxsoc/input.c \
+           riscv/riscv32e-ysyxsoc/gpu.c \
            riscv/riscv32e-ysyxsoc/cte.c \
            riscv/riscv32e-ysyxsoc/trap.S \
            platform/dummy/vme.c \
