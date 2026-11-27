@@ -2,6 +2,8 @@ TOPNAME = ysyxSoCFull
 INC_PATH ?= /usr/local/include
 NEMU_HOME ?= $(abspath ../nemu)
 YSYXSOC_HOME ?= $(abspath ../ysyxSoC)
+NVBOARD_HOME ?= $(abspath ../nvboard)
+NVBOARD ?= 0
 
 VERILATOR = verilator
 VERILATOR_CFLAGS += -MMD --build -cc --trace-fst \
@@ -9,6 +11,10 @@ VERILATOR_CFLAGS += -MMD --build -cc --trace-fst \
 				--timescale "1ns/1ns" --no-timing --autoflush
 
 BUILD_DIR = ./build
+ifeq ($(NVBOARD),1)
+BUILD_DIR = ./build/nvboard
+export NVBOARD_HOME
+endif
 OBJ_DIR = $(BUILD_DIR)/obj_dir
 BIN = $(BUILD_DIR)/$(TOPNAME)
 
@@ -41,10 +47,21 @@ CXXFLAGS += $(INCFLAGS) -DTOP_NAME="\"V$(TOPNAME)\"" \
 		-I$(NEMU_HOME)/tools/capstone/repo/include
 LDFLAGS  = -L/usr/local/lib -llz4 -lreadline -ldl
 
-$(BIN): $(VSRCS) $(CSRCS)
+ifeq ($(NVBOARD),1)
+LDFLAGS += $(NVBOARD_ARCHIVE)
+include $(NVBOARD_HOME)/scripts/nvboard.mk
+SRC_AUTO_BIND = $(abspath $(BUILD_DIR)/auto_bind.cpp)
+CSRCS += $(SRC_AUTO_BIND)
+CXXFLAGS += -DNPC_USE_NVBOARD
+
+$(SRC_AUTO_BIND): $(NVBOARD_HOME)/board/ysyxSoCFull.nxdc $(NVBOARD_HOME)/scripts/auto_pin_bind.py $(NVBOARD_HOME)/board/N4
+	python3 $(NVBOARD_HOME)/scripts/auto_pin_bind.py $< $@
+endif
+
+$(BIN): $(VSRCS) $(CSRCS) $(NVBOARD_ARCHIVE)
 	@rm -rf $(OBJ_DIR)
 	$(VERILATOR) $(VERILATOR_CFLAGS) $(VERILATOR_INC) \
-		--top-module $(TOPNAME) $^ \
+		--top-module $(TOPNAME) $(VSRCS) $(CSRCS) \
 		$(addprefix -CFLAGS , $(CXXFLAGS)) -LDFLAGS "$(LDFLAGS)" \
 		--Mdir $(OBJ_DIR) --exe -o $(abspath $(BIN))
 

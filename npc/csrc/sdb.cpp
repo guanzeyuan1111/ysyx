@@ -10,6 +10,10 @@
 #include <verilated.h>
 #include <verilated_fst_c.h>
 
+#ifdef NPC_USE_NVBOARD
+#include <nvboard.h>
+#endif
+
 extern bool ebreak_flag;
 
 static VysyxSoCFull *s_top;
@@ -32,6 +36,9 @@ static void exec_once(void) {
   s_ctx->timeInc(1);
   s_top->clock = 1; s_top->eval();
   if (s_wave_on && s_tfp != NULL) s_tfp->dump(s_ctx->time());
+#ifdef NPC_USE_NVBOARD
+  nvboard_update();
+#endif
 }
 
 void cpu_exec(uint64_t n) {

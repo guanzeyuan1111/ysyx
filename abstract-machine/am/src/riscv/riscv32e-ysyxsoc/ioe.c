@@ -1,5 +1,10 @@
 #include <am.h>
 #include <klib-macros.h>
+#include <riscv/riscv.h>
+
+#define UART_RBR 0x10000000u
+#define UART_LSR 0x10000005u
+#define UART_LSR_DATA_READY 0x01u
 
 void __am_timer_init();
 
@@ -9,7 +14,11 @@ void __am_input_keybrd(AM_INPUT_KEYBRD_T *);
 
 static void __am_timer_config(AM_TIMER_CONFIG_T *cfg) { cfg->present = true; cfg->has_rtc = true; }
 static void __am_input_config(AM_INPUT_CONFIG_T *cfg) { cfg->present = true;  }
-static void __am_uart_config(AM_INPUT_CONFIG_T *cfg) { cfg->present = false;  }
+static void __am_uart_config(AM_UART_CONFIG_T *cfg) { cfg->present = true; }
+
+static void __am_uart_rx(AM_UART_RX_T *rx) {
+  rx->data = (inb(UART_LSR) & UART_LSR_DATA_READY) ? inb(UART_RBR) : 0xff;
+}
 
 typedef void (*handler_t)(void *buf);
 static void *lut[128] = {
@@ -19,6 +28,7 @@ static void *lut[128] = {
   [AM_INPUT_CONFIG] = __am_input_config,
   [AM_INPUT_KEYBRD] = __am_input_keybrd,
   [AM_UART_CONFIG]  = __am_uart_config,
+  [AM_UART_RX]      = __am_uart_rx,
 };
 
 static void fail(void *buf) { panic("access nonexist register"); }

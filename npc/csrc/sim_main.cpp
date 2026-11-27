@@ -8,6 +8,11 @@
 #include <cstring>
 #include <cassert>
 
+#ifdef NPC_USE_NVBOARD
+#include <nvboard.h>
+void nvboard_bind_all_pins(VysyxSoCFull *top);
+#endif
+
 #include "sdb.h"
 #include "trace.h"
 #include "ftrace.h"
@@ -212,7 +217,7 @@ int main(int argc, char **argv) {
   top->externalPins_gpio_in  = 0;
   top->externalPins_ps2_clk  = 0;
   top->externalPins_ps2_data = 0;
-  top->externalPins_uart_rx  = 0;
+  top->externalPins_uart_rx  = 1;
   for (int i = 0; i < 10; i++) {
     contextp->timeInc(1);
     top->clock = 0; top->eval(); if (tfp != NULL) tfp->dump(contextp->time());
@@ -221,9 +226,16 @@ int main(int argc, char **argv) {
   }
   top->reset = 0;
 
+#ifdef NPC_USE_NVBOARD
+  nvboard_bind_all_pins(top);
+  nvboard_init();
+#endif
   sdb_init(top, contextp, tfp);
   if (interactive) sdb_mainloop();
   else cpu_exec(-1);
+#ifdef NPC_USE_NVBOARD
+  nvboard_quit();
+#endif
 
   if (decerr_flag) {
     if (tfp != NULL) tfp->close();
