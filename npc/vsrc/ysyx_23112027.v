@@ -121,6 +121,10 @@ module ysyx_23112027 (
   wire  [3:0] ifu_rid;
   wire  [1:0] ifu_rresp;
   wire        ifu_decerr;
+`ifdef VERILATOR
+  wire        perf_fetched;
+  wire        perf_icache_hit, perf_icache_miss, perf_icache_bypass;
+`endif
 
   wire [31:0] lsu_araddr;
   wire  [3:0] lsu_arid;
@@ -260,6 +264,12 @@ module ysyx_23112027 (
     .instruction(instruction),
     .instr_valid(instr_valid),
     .decerr(ifu_decerr)
+`ifdef VERILATOR
+    , .perf_fetched(perf_fetched)
+    , .perf_icache_hit(perf_icache_hit)
+    , .perf_icache_miss(perf_icache_miss)
+    , .perf_icache_bypass(perf_icache_bypass)
+`endif
   );
 
   ysyx_23112027_xbar u_xbar (
@@ -443,6 +453,9 @@ module ysyx_23112027 (
     .csr_addr(csr_addr),
     .csr_we(csr_we),
     .csr_rs(csr_rs)
+`ifdef VERILATOR
+    , .perf_decode_class(perf_decode_class)
+`endif
   );
 
   ysyx_23112027_exu exu (
@@ -540,12 +553,70 @@ module ysyx_23112027 (
 
   always @(*) begin
     if (!reset) begin
-      if (instr_valid) begin
-        trace_inst(pc, instruction, instr_seq);
-        if (is_ebreak) ebreak(a0, pc);
-      end
+      if (instr_valid) trace_inst(pc, instruction, instr_seq);
       if (instr_valid && lsu_decerr) axi_decerr(pc, alu_result);
       if (ifu_decerr) axi_decerr(pc, pc);
     end
   end
+
+  // Stop after the terminating instruction's commit edge has been sampled.
+  always @(posedge clock) begin
+    if (!reset && commit_ok && is_ebreak) ebreak(a0, pc);
+  end
+
+`ifdef VERILATOR
+  import "DPI-C" function void npc_perf_sample(
+    input int unsigned ifu_phase, input bit decoded, input int unsigned decode_class,
+    input bit executed, input bit load_data, input bit store_response,
+    input bit lsu_request_phase, input bit lsu_response_phase,
+    input bit committed, input bit icache_hit, input bit icache_miss,
+    input bit icache_bypass
+  );
+
+  localparam [1:0] WB_ALU = 2'b00;
+  wire [2:0] perf_decode_class;
+  reg perf_prev_instr_valid;
+
+  wire perf_decoded = instr_valid && !perf_prev_instr_valid;
+  wire perf_load_data = lsu_rvalid && lsu_rready && lsu_rlast;
+  wire perf_store_response = lsu_bvalid && lsu_bready;
+  // The LSU enters its response phase after AR, or after both AW and W for stores.
+  wire perf_lsu_request_phase = lsu_arvalid || lsu_awvalid || lsu_wvalid;
+  wire perf_lsu_response_phase = lsu_rready || lsu_bready;
+
+  // Phase IDs match IfuPhase in csrc/perf.cpp. There is one phase per cycle.
+  localparam [2:0] PERF_IFU_FETCHED = 3'd0,
+                   PERF_IFU_AR_WAIT = 3'd1,
+                   PERF_IFU_AR_ACCEPTED = 3'd2,
+                   PERF_IFU_R_WAIT = 3'd3,
+                   PERF_IFU_LSU_WAIT = 3'd4,
+                   PERF_IFU_COMMIT = 3'd5,
+                   PERF_IFU_UNCLASSIFIED = 3'd6;
+  wire [2:0] perf_ifu_phase =
+      perf_fetched ? PERF_IFU_FETCHED :
+      ifu_arvalid  ? (ifu_arready ? PERF_IFU_AR_ACCEPTED : PERF_IFU_AR_WAIT) :
+      ifu_rready  ? PERF_IFU_R_WAIT :
+      commit_ok   ? PERF_IFU_COMMIT :
+      (instr_valid && is_mem) ? PERF_IFU_LSU_WAIT :
+                    PERF_IFU_UNCLASSIFIED;
+
+  // EXU is combinational. Count its result when the core accepts it:
+  // at the address handshake for memory, or at commit for ALU/control flow.
+  wire perf_executed = (lsu_arvalid && lsu_arready) ||
+                       (lsu_awvalid && lsu_awready) ||
+                       (commit_ok && ((reg_write && wb_sel == WB_ALU) ||
+                                      branch || jump || jal));
+
+  always @(posedge clock) begin
+    if (reset) begin
+      perf_prev_instr_valid <= 1'b0;
+    end else begin
+      perf_prev_instr_valid <= instr_valid;
+      npc_perf_sample({29'b0, perf_ifu_phase}, perf_decoded, {29'b0, perf_decode_class},
+                      perf_executed, perf_load_data, perf_store_response,
+                      perf_lsu_request_phase, perf_lsu_response_phase, commit_ok,
+                      perf_icache_hit, perf_icache_miss, perf_icache_bypass);
+    end
+  end
+`endif
 endmodule

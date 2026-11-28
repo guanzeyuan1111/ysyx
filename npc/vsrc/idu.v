@@ -27,6 +27,9 @@ module ysyx_23112027_idu (
   output [11:0] csr_addr,
   output        csr_we,
   output        csr_rs
+`ifdef VERILATOR
+  , output [2:0] perf_decode_class
+`endif
 );
   localparam ALU_ADD  = 4'b0000;
   localparam ALU_SUB  = 4'b0001;
@@ -195,4 +198,15 @@ module ysyx_23112027_idu (
   assign csr_addr = instruction[31:20];
   assign csr_we   = is_csr_any;
   assign csr_rs   = is_csrrs;
+
+`ifdef VERILATOR
+  // Class IDs match DecodeClass in csrc/perf.cpp.
+  assign perf_decode_class = (is_alu_r || is_alu_imm_any || is_u_type) ? 3'd0 :
+                             is_load_any ? 3'd1 :
+                             is_store_any ? 3'd2 :
+                             (is_branch_any || is_jal || is_jalr) ? 3'd3 :
+                             is_csr_any ? 3'd4 :
+                             (is_ecall || is_ebreak || is_mret) ? 3'd5 :
+                             3'd6;
+`endif
 endmodule

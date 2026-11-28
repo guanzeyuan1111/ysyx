@@ -4,6 +4,9 @@ NEMU_HOME ?= $(abspath ../nemu)
 YSYXSOC_HOME ?= $(abspath ../ysyxSoC)
 NVBOARD_HOME ?= $(abspath ../nvboard)
 NVBOARD ?= 0
+ICACHE ?= 1
+# Number of direct-mapped 4-byte lines. Use a positive power of two.
+ICACHE_LINES ?= 16
 
 VERILATOR = verilator
 VERILATOR_CFLAGS += -MMD --build -cc --trace-fst \
@@ -14,6 +17,9 @@ BUILD_DIR = ./build
 ifeq ($(NVBOARD),1)
 BUILD_DIR = ./build/nvboard
 export NVBOARD_HOME
+endif
+ifneq ($(ICACHE):$(ICACHE_LINES),1:16)
+BUILD_DIR := $(BUILD_DIR)/icache-$(ICACHE)-$(ICACHE_LINES)
 endif
 OBJ_DIR = $(BUILD_DIR)/obj_dir
 BIN = $(BUILD_DIR)/$(TOPNAME)
@@ -58,9 +64,10 @@ $(SRC_AUTO_BIND): $(NVBOARD_HOME)/board/ysyxSoCFull.nxdc $(NVBOARD_HOME)/scripts
 	python3 $(NVBOARD_HOME)/scripts/auto_pin_bind.py $< $@
 endif
 
-$(BIN): $(VSRCS) $(CSRCS) $(NVBOARD_ARCHIVE)
+$(BIN): $(VSRCS) $(CSRCS) $(NVBOARD_ARCHIVE) Makefile
 	@rm -rf $(OBJ_DIR)
 	$(VERILATOR) $(VERILATOR_CFLAGS) $(VERILATOR_INC) \
+		+define+NPC_ICACHE_ENABLE=$(ICACHE) +define+NPC_ICACHE_LINES=$(ICACHE_LINES) \
 		--top-module $(TOPNAME) $(VSRCS) $(CSRCS) \
 		$(addprefix -CFLAGS , $(CXXFLAGS)) -LDFLAGS "$(LDFLAGS)" \
 		--Mdir $(OBJ_DIR) --exe -o $(abspath $(BIN))

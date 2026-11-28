@@ -17,6 +17,7 @@ void nvboard_bind_all_pins(VysyxSoCFull *top);
 #include "trace.h"
 #include "ftrace.h"
 #include "difftest.h"
+#include "perf.h"
 
 #define PSRAM_BASE 0x80000000u
 #define PSRAM_SIZE (4 * 1024 * 1024)
@@ -236,6 +237,8 @@ int main(int argc, char **argv) {
 #ifdef NPC_USE_NVBOARD
   nvboard_quit();
 #endif
+
+  perf_report(ebreak_flag && !decerr_flag && !difftest_failed());
 
   if (decerr_flag) {
     if (tfp != NULL) tfp->close();
