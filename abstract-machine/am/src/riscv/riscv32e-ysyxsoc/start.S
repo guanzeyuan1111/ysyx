@@ -26,6 +26,7 @@ _start:
 4:
   mv s0, zero
   la sp, _stack_pointer
+  fence.i
   call _trm_init
 
 .size _start, . - _start

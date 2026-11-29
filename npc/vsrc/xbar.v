@@ -208,7 +208,7 @@ module ysyx_23112027_xbar (
       ext_busy   <= 1'b0; ext_src   <= 1'b0;
     end else begin
       if (clint_busy) begin
-        if (s0_rvalid && s0_rready) clint_busy <= 1'b0;
+        if (s0_rvalid && s0_rready && s0_rlast) clint_busy <= 1'b0;
       end else if (grant_ifu_clint || grant_lsu_clint) begin
         if (s0_arready) begin
           clint_busy <= 1'b1;
@@ -217,7 +217,7 @@ module ysyx_23112027_xbar (
       end
 
       if (ext_busy) begin
-        if (s1_rvalid && s1_rready) ext_busy <= 1'b0;
+        if (s1_rvalid && s1_rready && s1_rlast) ext_busy <= 1'b0;
       end else if (grant_ifu_ext || grant_lsu_ext) begin
         if (s1_arready) begin
           ext_busy <= 1'b1;

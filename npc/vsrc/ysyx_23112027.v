@@ -80,6 +80,7 @@ module ysyx_23112027 (
   wire  [2:0] br_type;
   wire        branch, jump, jal, br_taken;
   wire        is_ebreak, is_ecall, is_mret;
+  wire        is_fence_i;
   wire [11:0] csr_addr;
   wire        csr_we, csr_rs;
   wire [31:0] alu_result, mem_rdata;
@@ -246,6 +247,7 @@ module ysyx_23112027 (
     .clk(clock),
     .rst(reset),
     .commit_ok(commit_ok),
+    .fence_i_commit(commit_ok && is_fence_i),
     .next_pc(next_pc),
     .m_araddr(ifu_araddr),
     .m_arid(ifu_arid),
@@ -450,6 +452,7 @@ module ysyx_23112027 (
     .ebreak(is_ebreak),
     .ecall(is_ecall),
     .mret(is_mret),
+    .fence_i(is_fence_i),
     .csr_addr(csr_addr),
     .csr_we(csr_we),
     .csr_rs(csr_rs)
@@ -570,7 +573,8 @@ module ysyx_23112027 (
     input bit executed, input bit load_data, input bit store_response,
     input bit lsu_request_phase, input bit lsu_response_phase,
     input bit committed, input bit icache_hit, input bit icache_miss,
-    input bit icache_bypass
+    input bit icache_bypass, input int unsigned ifu_ar_beats,
+    input bit ifu_r_beat
   );
 
   localparam [1:0] WB_ALU = 2'b00;
@@ -580,6 +584,9 @@ module ysyx_23112027 (
   wire perf_decoded = instr_valid && !perf_prev_instr_valid;
   wire perf_load_data = lsu_rvalid && lsu_rready && lsu_rlast;
   wire perf_store_response = lsu_bvalid && lsu_bready;
+  wire [31:0] perf_ifu_ar_beats = (ifu_arvalid && ifu_arready) ?
+                                  {24'b0, ifu_arlen} + 32'd1 : 32'd0;
+  wire perf_ifu_r_beat = ifu_rvalid && ifu_rready;
   // The LSU enters its response phase after AR, or after both AW and W for stores.
   wire perf_lsu_request_phase = lsu_arvalid || lsu_awvalid || lsu_wvalid;
   wire perf_lsu_response_phase = lsu_rready || lsu_bready;
@@ -615,7 +622,8 @@ module ysyx_23112027 (
       npc_perf_sample({29'b0, perf_ifu_phase}, perf_decoded, {29'b0, perf_decode_class},
                       perf_executed, perf_load_data, perf_store_response,
                       perf_lsu_request_phase, perf_lsu_response_phase, commit_ok,
-                      perf_icache_hit, perf_icache_miss, perf_icache_bypass);
+                      perf_icache_hit, perf_icache_miss, perf_icache_bypass,
+                      perf_ifu_ar_beats, perf_ifu_r_beat);
     end
   end
 `endif

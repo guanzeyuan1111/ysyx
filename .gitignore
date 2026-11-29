@@ -6,6 +6,9 @@
 !/nanos-lite/*
 !/navy-apps/*
 !/npc/*
+!/cachesim/*
+/cachesim/build/
+/cachesim/__pycache__/
 !Makefile
 !README.md
 !.gitignore

@@ -4,15 +4,24 @@
 `ifndef NPC_ICACHE_ENABLE
 `define NPC_ICACHE_ENABLE 1
 `endif
+`ifndef NPC_ICACHE_BLOCK_BYTES
+`define NPC_ICACHE_BLOCK_BYTES 16
+`endif
+`ifndef NPC_ICACHE_SDRAM_BURST
+`define NPC_ICACHE_SDRAM_BURST 1
+`endif
 
 module ysyx_23112027_ifu #(
   parameter integer ICACHE_LINES = `NPC_ICACHE_LINES,
+  parameter integer ICACHE_BLOCK_BYTES = `NPC_ICACHE_BLOCK_BYTES,
+  parameter ICACHE_SDRAM_BURST = (`NPC_ICACHE_SDRAM_BURST != 0),
   parameter ICACHE_ENABLE = (`NPC_ICACHE_ENABLE != 0)
 ) (
   input  clk,
   input  rst,
 
   input  commit_ok,
+  input  fence_i_commit,
   input  [31:0] next_pc,
 
   output [31:0] m_araddr,
@@ -68,10 +77,13 @@ module ysyx_23112027_ifu #(
 
   ysyx_23112027_icache #(
     .LINE_COUNT(ICACHE_LINES),
+    .BLOCK_BYTES(ICACHE_BLOCK_BYTES),
+    .SDRAM_BURST(ICACHE_SDRAM_BURST),
     .ENABLE(ICACHE_ENABLE)
   ) icache (
     .clk(clk),
     .rst(rst),
+    .invalidate(fence_i_commit),
     .req_valid(req_valid),
     .req_ready(req_ready),
     .req_addr(pc_reg),

@@ -5,8 +5,10 @@ YSYXSOC_HOME ?= $(abspath ../ysyxSoC)
 NVBOARD_HOME ?= $(abspath ../nvboard)
 NVBOARD ?= 0
 ICACHE ?= 1
-# Number of direct-mapped 4-byte lines. Use a positive power of two.
+# Number of direct-mapped lines. Use a positive power of two.
 ICACHE_LINES ?= 16
+ICACHE_BLOCK_BYTES ?= 16
+ICACHE_SDRAM_BURST ?= 1
 
 VERILATOR = verilator
 VERILATOR_CFLAGS += -MMD --build -cc --trace-fst \
@@ -18,8 +20,8 @@ ifeq ($(NVBOARD),1)
 BUILD_DIR = ./build/nvboard
 export NVBOARD_HOME
 endif
-ifneq ($(ICACHE):$(ICACHE_LINES),1:16)
-BUILD_DIR := $(BUILD_DIR)/icache-$(ICACHE)-$(ICACHE_LINES)
+ifneq ($(ICACHE):$(ICACHE_LINES):$(ICACHE_BLOCK_BYTES):$(ICACHE_SDRAM_BURST),1:16:16:1)
+BUILD_DIR := $(BUILD_DIR)/icache-$(ICACHE)-$(ICACHE_LINES)-$(ICACHE_BLOCK_BYTES)-$(ICACHE_SDRAM_BURST)
 endif
 OBJ_DIR = $(BUILD_DIR)/obj_dir
 BIN = $(BUILD_DIR)/$(TOPNAME)
@@ -68,6 +70,7 @@ $(BIN): $(VSRCS) $(CSRCS) $(NVBOARD_ARCHIVE) Makefile
 	@rm -rf $(OBJ_DIR)
 	$(VERILATOR) $(VERILATOR_CFLAGS) $(VERILATOR_INC) \
 		+define+NPC_ICACHE_ENABLE=$(ICACHE) +define+NPC_ICACHE_LINES=$(ICACHE_LINES) \
+		+define+NPC_ICACHE_BLOCK_BYTES=$(ICACHE_BLOCK_BYTES) +define+NPC_ICACHE_SDRAM_BURST=$(ICACHE_SDRAM_BURST) \
 		--top-module $(TOPNAME) $(VSRCS) $(CSRCS) \
 		$(addprefix -CFLAGS , $(CXXFLAGS)) -LDFLAGS "$(LDFLAGS)" \
 		--Mdir $(OBJ_DIR) --exe -o $(abspath $(BIN))

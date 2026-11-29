@@ -24,6 +24,7 @@ module ysyx_23112027_idu (
   output        ebreak,
   output        ecall,
   output        mret,
+  output        fence_i,
   output [11:0] csr_addr,
   output        csr_we,
   output        csr_rs
@@ -195,6 +196,7 @@ module ysyx_23112027_idu (
   assign ebreak   = is_ebreak;
   assign ecall    = is_ecall;
   assign mret     = is_mret;
+  assign fence_i  = (opcode == 7'b0001111) && (funct3 == 3'b001);
   assign csr_addr = instruction[31:20];
   assign csr_we   = is_csr_any;
   assign csr_rs   = is_csrrs;
@@ -206,7 +208,7 @@ module ysyx_23112027_idu (
                              is_store_any ? 3'd2 :
                              (is_branch_any || is_jal || is_jalr) ? 3'd3 :
                              is_csr_any ? 3'd4 :
-                             (is_ecall || is_ebreak || is_mret) ? 3'd5 :
+                             (is_ecall || is_ebreak || is_mret || fence_i) ? 3'd5 :
                              3'd6;
 `endif
 endmodule
