@@ -1,79 +1,71 @@
-# 一生一芯 · YSYX Workbench
+# RV32E 流水线处理器与 SoC · YSYX Workbench
 
 **简体中文** · [English](README.en.md)
 
-这是一个「一生一芯」处理器与 SoC 实验工程。项目用 Verilog 实现可在 ysyxSoC 上运行的 RV32E 五级顺序流水线 NPC，用 NEMU 做指令级差分测试，并通过 AbstractMachine 在仿真中运行裸机程序。
+一个从 **Verilog 微架构设计、SoC 集成和差分验证** 到 **性能分析与标准单元综合** 的处理器项目。将原多周期 NPC 改为五级顺序流水线，接入 ysyxSoC，通过 AbstractMachine 从 Flash 启动并在 SDRAM 执行裸机应用。 [一生一芯课程](https://ysyx.oscc.cc/docs/)
 
-当前 NPC 包含 IF、ID、EX、MEM、WB 五级，支持数据转发、AXI 可变延迟访存、同步异常和 `fence.i`。IFU 顺序取指，分支在 ID 阶段判定并重定向。默认指令缓存为直接映射，16 行，每行 16 字节。 [一生一芯实验讲义](https://ysyx.oscc.cc/docs/)
+## 处理器设计
 
-## 项目结构
+```mermaid
+flowchart LR
+    IF["IF · 取指缓冲 / I-cache"] --> ID["ID · 译码 / 分支判定"]
+    ID --> EX["EX · ALU / 地址生成"]
+    EX --> MEM["MEM · LSU"]
+    MEM --> WB["WB · 写回 / 退休"]
+    WB -.->|退休事件| REF["Verilator / NEMU DiffTest"]
+    ID -.->|分支重定向| IF
+    IF <-->|缓存补行| AXI["共享 AXI 互连"]
+    MEM <-->|单拍 load / store| AXI
+    AXI <--> SOC["Flash / SRAM / SDRAM / MMIO"]
+```
 
-| 目录 | 内容 |
+- **流水线与冒险处理**。用各级 `valid/allowin` 握手传播背压。ID 从 EX、MEM、WB 选择最近一次写入的值，依赖的 load 结果未返回时暂停发射。分支在 ID 判定，错误路径的取指结果会被丢弃。 [流水线控制](npc/vsrc/core.v) · [译码](npc/vsrc/decode.v)
+- **AXI 访存与异常**。IFU 能保留已发出的补行事务直到完成。共享读端口会锁定已发出请求的仲裁结果。LSU 等待读写响应后放行，WB 提交同步异常和 CSR 更新。`fence.i` 在更老的 store 完成后冲刷年轻指令、使 I-cache 失效并重新取指。 [IFU](npc/vsrc/ifu.v) · [LSU](npc/vsrc/lsu.v) · [AXI 仲裁](npc/vsrc/xbar.v)
+- **系统集成**。默认 I-cache 为 16 行 × 16 B 的直接映射缓存，SDRAM 补行使用 4 拍 AXI burst。AM 启动链从 Flash `0x30000000` 进入，经 SRAM 搬运程序到 SDRAM `0xa0000000`。仓库还包含 RT-Thread 的 AbstractMachine BSP。 [SoC CPU 接口](npc/vsrc/ysyx_23112027.v) · [I-cache](npc/vsrc/icache.v) · [RT-Thread BSP](rt-thread-am/bsp/abstract-machine/)
+
+## 验证方法
+
+| 方法 | 覆盖内容与结果 |
 | --- | --- |
-| `npc/vsrc/` | CPU 和总线 RTL。入口是 [ysyx_23112027.v](npc/vsrc/ysyx_23112027.v)，流水线控制在 [core.v](npc/vsrc/core.v)。 |
-| `npc/csrc/` | Verilator 仿真、DiffTest、指令跟踪、调试器和性能计数器。 |
-| `nemu/` | RISC-V 指令解释器，也可编译为 NPC DiffTest 的参考模型。 |
-| `abstract-machine/` | 裸机运行时、设备接口和 `riscv32e-ysyxsoc` 构建目标。 |
-| `am-kernels/` | 单独检出的 AM 测试与基准程序，包括 CPU 测试和 MicroBench。 |
-| `ysyxSoC/` | 单独检出的 SoC 互连、外设和 Verilog 生成流程。 |
-| [`cachesim/`](cachesim/README.md) · [`branchsim/`](branchsim/branchsim.py) | 指令缓存参数扫描，以及基于 itrace 的离线 BTFN 分支预测评估。 |
+| **逐指令 DiffTest** | Verilator 将指令退休事件送入 NEMU 参考模型，对齐当前 PC，比较下一 PC 和通用寄存器。MMIO 和周期计数 CSR 读写按退休状态同步参考模型。 |
+| **定向汇编测试** | 覆盖转发优先级、可变延迟 load-use、分支冲刷、字节与半字访问、精确异常、`mret` 和自修改代码。临时关掉 `fence.i` 的流水线冲刷后，DiffTest 捕获了执行旧指令的错误。 |
+| **系统回归** | 37 项 CPU 测试、AM `yield` 的异常往返和 SDRAM 上的 MicroBench `test` 均通过 DiffTest。定向用例还覆盖了关闭 I-cache 和关闭转发的配置。 |
 
-## 准备环境
+[DiffTest 实现](npc/csrc/difftest.cpp) · [退休接口](npc/csrc/trace.cpp) · [流水线定向用例](npc/tests/jyd-pipeline.S)
 
-需要 GNU Make、Verilator 5.x、C/C++ 编译器、`riscv64-linux-gnu-` 交叉工具链、Python 3.8+（提供 `python` 和 `python3` 命令）、liblz4 和 Readline。运行 `branchsim` 还需要 ripgrep。构建 NPC 还要用到 NEMU 目录下的 Capstone 头文件。使用 `make menuconfig` 时需安装 ncurses、flex 和 bison。
+## 性能计数器与优化
 
-从仓库根目录设置环境变量。默认仿真可直接运行，启用 `NVBOARD=1` 时还需要兼容的 NVBoard 检出。
+同一份 MicroBench `test` 镜像，默认流水线从复位到退出提交了 **583,805** 条指令，用时 **10,431,062** 个仿真周期，IPC 为 **0.056**。从调用 `main()` 到退出的正文为 **4,147,963** 周期，IPC 为 **0.129**。正文周期比原多周期 NPC（`ea794db`）少 **5.8%**，全程少 **2.9%**。全程还包含两版各约 630 万周期的启动开销，主要来自逐字读取 Flash 搬运镜像。
 
-```bash
-export AM_HOME="$PWD/abstract-machine"
-export NEMU_HOME="$PWD/nemu"
-export NPC_HOME="$PWD/npc"
-export NVBOARD_HOME="$PWD/nvboard"
-```
+| 计数器 | 默认流水线的实测与解读 |
+| --- | --- |
+| I-cache 命中与缺失延迟 | 全程命中率 **95.69%**，命中 **1 周期**，缺失平均 **65.42 周期**。减少补行次数对缩短取指等待最有效。 |
+| IFU 与 MEM 等待 | 正文中 IFU 等响应 **1,689,539 周期（40.7%）**，MEM 等事务完成 **2,194,537 周期（52.9%）**。其中 **508,806 周期**重叠，两项占比不能直接相加。 |
+| LSU 请求与响应延迟 | 正文 SDRAM load 平均 **38.27 周期**，从请求到握手 **8.71 周期**，握手后到数据返回 **29.56 周期**。两段计数分别反映取数前的排队与握手成本，以及响应路径的延迟。 |
 
-使用与本项目 CPU 端口 `ysyx_23112027` 和 AXI SDRAM 配置匹配的 ysyxSoC 检出，并确保生成了 `ysyxSoC/build/ysyxSoCFull.v`。在完成 SoC 检出自身的依赖初始化后，可用以下命令生成 RTL 并构建仿真器。生成 SoC RTL 需要 Mill 和 firtool。 [ysyxSoC 源项目](https://github.com/OSCPU/ysyxSoC)
+[计数器实现](npc/csrc/perf.cpp)
 
-```bash
-make -C ysyxSoC verilog
-make -C nemu/tools/capstone all
-make -C npc
-```
+基于计数结果，对同一镜像扫描 I-cache 的行数和行大小。以下为从调用 `main()` 到退出的 RTL 仿真结果，各配置均通过 DiffTest。
 
-运行 AM 测试还需要 `am-kernels/`。可用 `bash init.sh am-kernels` 从课程仓库初始化，该命令会更新 Git 记录。项目根目录的 Makefile 用于课程记录，构建命令在各子项目中运行。 [初始化脚本](init.sh)
+| I-cache 配置 | 正文缺失次数 | 正文周期 | IPC | 相对默认配置节省周期 |
+| --- | ---: | ---: | ---: | ---: |
+| 16 行 × 16 B（默认） | 26,837 | 4,147,963 | 0.129 | — |
+| 32 行 × 16 B | 11,217 | 3,135,549 | 0.171 | 24.4% |
+| 16 行 × 32 B | 7,363 | 3,211,632 | 0.167 | 22.6% |
+| 64 行 × 16 B | 3,786 | 2,604,578 | 0.206 | **37.2%** |
 
-## 构建和运行
+同为 512 B，32 行 × 16 B 的配置用时更少。将行大小增至 32 B 虽会降低缺失次数，平均补行延迟也从约 67 周期增至 112 周期。离线 `cachesim` 用退休 PC 扫描缓存参数，包含冲刷取指的周期成本由 RTL 仿真测量。`branchsim` 用分支机器码和后继 PC 评估 BTFN，在默认配置的正文中预测正确 **83,382 / 106,396** 次，准确率 **78.37%**。 [缓存回放](cachesim/cachesim.py) · [分支预测回放](branchsim/branchsim.py)
 
-运行 MicroBench 的 `test` 输入。AM 会构建 Flash 启动镜像并交给 NPC。SoC 从 `0x30000000` 的 Flash 启动，将基准程序搬到 `0xa0000000` 的 SDRAM 执行。
+## Nangate45 综合与静态时序分析
 
-```bash
-make -C am-kernels/benchmarks/microbench ARCH=riscv32e-ysyxsoc run mainargs=test
-```
+使用 Yosys 进行标准单元映射，经 iEDA iSTA 做布局前静态时序分析。报表使用 Nangate45 典型工艺角（1.10 V、25 °C）、默认 16 行 × 16 B I-cache 和 500 MHz 目标时钟。两份网表均通过 Yosys 映射检查。
 
-已有 Flash 镜像时可直接运行。附加 `ITRACE=1` 会记录退休指令的 PC 和机器码，`SDB=1` 打开交互调试器，`WAVE=1` 输出 FST 波形。
+| 顶层 | 映射标准单元 | 标准单元面积 | 500 MHz setup WNS |
+| --- | ---: | ---: | ---: |
+| NPC 子系统 `ysyx_23112027` | 16,366 | **0.03348 mm²** | **+0.430 ns** |
+| 芯片侧 SoC `ysyxSoCASIC` | 222,606 | **0.52258 mm²** | **−2,132.577 ns** |
 
-```bash
-make -C npc run PROG=/path/to/flash.bin
-make -C npc test-jyd
-make -C am-kernels/tests/cpu-tests ARCH=riscv32e-ysyxsoc run
-```
+- **NPC 时序**。对同一份网表扫描时钟约束，636 MHz 通过，638 MHz 出现 setup 违例，估算上限约 **636.8 MHz**。最差路径从 ID 的指令位经转发选择、分支判定和取指握手，达到 I-cache 补行计数寄存器。这是典型角下、理想时钟且未提取布线寄生的布局前结果。
+- **SoC 时序**。整颗 SoC 使用快速映射。8 KiB 片上 SRAM 展开成触发器，最差路径经过未经高扇出修复的 SRAM 读选择网络，扇出为 **8,192**。该网表未满足 500 MHz，结果定位了 SRAM 实现及高扇出问题。MROM 内容和 VGA 帧缓冲作为宏接口保留，其面积和内部时序未计入。
 
-执行 DiffTest 前，用 `make -C nemu menuconfig` 选择 **riscv、RV32、Interpreter、Shared object**，并保留 32 个通用寄存器。构建后，NPC 会从 `$NEMU_HOME/build/riscv32-nemu-interpreter-so` 加载参考模型。 [NEMU 配置](nemu/Kconfig)
-
-```bash
-make -C nemu
-make -C npc test-jyd DIFFTEST=1
-```
-
-## 性能分析和综合
-
-仿真结束会输出周期、退休指令数、IPC、I-cache 命中和 LSU 等待等计数。比较缓存配置时，可以用 `ICACHE_LINES` 和 `ICACHE_BLOCK_BYTES` 调整容量和行大小，并用相同的程序镜像比较结果。
-
-```bash
-make -C am-kernels/benchmarks/microbench ARCH=riscv32e-ysyxsoc run mainargs=test ICACHE_LINES=32
-make -C cachesim trace sweep
-make -C branchsim
-```
-
-`cachesim` 回放退休指令的 PC，结果位于 `cachesim/build/test/sweep.csv`。RTL 的 IFU 计数也包含后来被冲刷的取指，`check` 按旧多周期核的计数口径实现。`branchsim` 保存动态 PC 和条件分支机器码，并用下一条 PC 判断实际分支方向。BTFN 对后向分支预测跳转，对前向分支预测不跳转。报告位于 `branchsim/build/test/btfn.txt`，分别给出全程和从 `main()` 开始的准确率。
-
-综合可用 Yosys 和 Nangate45。整颗芯片侧 SoC 使用顶层 `ysyxSoCASIC`，单独评估 NPC 时使用 `ysyx_23112027`。整颗 SoC 综合需要为 MROM 内容和 VGA 帧缓冲提供相应的宏接口或实现。 [yosys-sta](https://github.com/OSCPU/yosys-sta)
+[综合与 STA 流程](https://github.com/OSCPU/yosys-sta)
