@@ -53,7 +53,11 @@ __EXPORT void difftest_exec(uint64_t n) {
 }
 
 __EXPORT void difftest_raise_intr(word_t NO) {
+#ifdef CONFIG_ISA_riscv
+  cpu.pc = isa_raise_intr(NO, cpu.pc);
+#else
   assert(0);
+#endif
 }
 
 #ifdef CONFIG_DIFFTEST

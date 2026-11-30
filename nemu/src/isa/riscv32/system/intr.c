@@ -23,7 +23,13 @@ word_t isa_raise_intr(word_t NO, vaddr_t epc) {
   cpu.mcause = NO;
   cpu.mstatus = 0x1800;
   IFDEF(CONFIG_ETRACE, Log("ETRACE: exception %d at " FMT_WORD ", trap to " FMT_WORD "\n", NO, epc, cpu.mtvec));
-  return cpu.mtvec;
+  word_t base = cpu.mtvec & ~(word_t)3;
+  bool interrupt = (NO >> (sizeof(word_t) * 8 - 1)) != 0;
+  if (interrupt && (cpu.mtvec & 3) == 1) {
+    word_t cause = NO & (~(word_t)0 >> 1);
+    return base + cause * 4;
+  }
+  return base;
 }
 
 word_t isa_query_intr() { return INTR_EMPTY; }

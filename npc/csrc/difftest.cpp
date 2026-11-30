@@ -14,6 +14,8 @@
 #define FLASH_WINDOW_SIZE 0x10000000u
 #define PSRAM_BASE 0x80000000u
 #define PSRAM_SIZE 0x00400000u
+#define SDRAM_BASE 0xa0000000u
+#define SDRAM_SIZE 0x02000000u
 
 extern uint32_t gpr[16];
 extern bool ebreak_flag;
@@ -27,8 +29,6 @@ static void (*ref_difftest_init)(int port);
 static bool difftest_on = false;
 static bool fail = false;
 static uint32_t fail_pc = 0;
-static bool first_step = true;
-static bool prev_skip = false;
 
 static const char *reg_names[32] = {
   "x0", "ra", "sp", "gp", "tp", "t0", "t1", "t2",
@@ -40,62 +40,28 @@ static const char *reg_names[32] = {
 bool difftest_failed(void) { return fail; }
 uint32_t difftest_fail_pc(void) { return fail_pc; }
 
-static void difftest_skip(uint32_t pc) {
+static diff_cpu_state dut_state(uint32_t pc) {
   diff_cpu_state dut = {};
   for (int i = 0; i < 16; i++) dut.gpr[i] = gpr[i];
   dut.pc = pc;
-  ref_difftest_regcpy(&dut, DIFFTEST_TO_REF);
+  return dut;
 }
 
-/* Addresses the reference design also models as memory: accesses to these
- * are executed by REF; anything else (UART, CLINT, ...) is MMIO and skipped. */
-static inline bool in_mrom(uint32_t addr) { return addr - MROM_BASE < MROM_SIZE; }
-static inline bool in_sram(uint32_t addr) { return addr - SRAM_BASE < SRAM_SIZE; }
-static inline bool in_flash(uint32_t addr) { return addr - FLASH_BASE < FLASH_WINDOW_SIZE; }
-static inline bool in_psram(uint32_t addr) { return addr - PSRAM_BASE < PSRAM_SIZE; }
-
-/* Decode a load/store's effective address from the raw instruction.
- * All RV32E loads/stores use rs1 + imm addressing. */
-static bool inst_data_addr(uint32_t inst, uint32_t *addr_out) {
-  uint32_t opcode = inst & 0x7f;
-  uint32_t rs1 = (inst >> 15) & 0x1f;
-  uint32_t rs1_val = (rs1 < 16) ? gpr[rs1] : 0;
-  if (opcode == 0x03) {  /* load: I-type */
-    int32_t imm = (int32_t)(inst >> 20);
-    if (imm & 0x800) imm |= ~0xfff;
-    *addr_out = rs1_val + (uint32_t)imm;
-    return true;
-  }
-  if (opcode == 0x23) {  /* store: S-type */
-    int32_t imm = (int32_t)(((inst >> 7) & 0x1f) | ((inst >> 25) << 5));
-    if (imm & 0x800) imm |= ~0xfff;
-    *addr_out = rs1_val + (uint32_t)imm;
-    return true;
-  }
-  return false;
+static bool inst_mmio(uint32_t inst, uint32_t addr) {
+  const uint32_t opcode = inst & 0x7f;
+  if (opcode != 0x03 && opcode != 0x23) return false;
+  const bool memory = addr - MROM_BASE < MROM_SIZE ||
+                      addr - SRAM_BASE < SRAM_SIZE ||
+                      addr - PSRAM_BASE < PSRAM_SIZE ||
+                      addr - SDRAM_BASE < SDRAM_SIZE ||
+                      (addr - FLASH_BASE < FLASH_WINDOW_SIZE && opcode == 0x03);
+  return !memory;
 }
 
-/* An access to mcycle/mcycleh: the DUT's cycle counter never matches the
- * reference's (and the reference does not even implement these CSRs), so
- * such instructions are skipped and REF is resynced, like MMIO accesses. */
 static bool inst_cycle_csr(uint32_t inst) {
-  if ((inst & 0x7f) != 0x73) return false;        /* system opcode */
-  uint32_t funct3 = (inst >> 12) & 0x7;
-  if (funct3 != 0x1 && funct3 != 0x2) return false; /* csrrw/csrrs */
-  uint32_t csr = (inst >> 20) & 0xfff;
-  return csr == 0xb00 || csr == 0xb80;            /* mcycle/mcycleh */
-}
-
-/* Flash writes are rejected by the XIP bridge and do not modify memory. */
-static bool inst_mmio(uint32_t inst) {
-  uint32_t addr;
-  return inst_data_addr(inst, &addr) && !in_mrom(addr) && !in_sram(addr) && !in_psram(addr) &&
-      (!in_flash(addr) || (inst & 0x7f) == 0x23);
-}
-
-static bool inst_ebreak(uint32_t inst) {
-  return (inst & 0x7f) == 0x73 && ((inst >> 7) & 0x1f) == 0 &&
-         ((inst >> 20) & 0xfff) == 1;
+  const uint32_t csr = inst >> 20;
+  return (inst & 0x7f) == 0x73 && (inst & 0x3000) != 0 &&
+         (csr == 0xb00 || csr == 0xb80);
 }
 
 bool difftest_init(uint8_t *flash, size_t flash_size, uint8_t *psram, size_t psram_size) {
@@ -137,96 +103,39 @@ bool difftest_init(uint8_t *flash, size_t flash_size, uint8_t *psram, size_t psr
   return true;
 }
 
-/* Fired once per fetched instruction, exactly when the DUT begins to
- * execute it (multi-cycle NPC: an instruction only enters the execution
- * phase after the previous one has committed, so the DUT register mirror
- * always reflects the state after every earlier instruction retired).
- *
- * The REF model is kept one instruction behind: each call executes the
- * instruction REF currently points at (the one the DUT retired most
- * recently) and checks that REF lands
- * exactly on the pc reported here. */
-void difftest_step(uint32_t pc, uint32_t inst, uint32_t seq) {
+// The commit callback has already applied the retiring instruction's writeback.
+void difftest_step(uint32_t pc, uint32_t inst, uint32_t next_pc, uint32_t addr, int cause) {
   if (!difftest_on) return;
 
-  /* Dedup guard: the RTL-level trigger is level-based, so the same
-   * dynamic instruction is reported several times (multiple cycles in
-   * execution while an AXI access is in flight, plus re-evaluations of
-   * the combinational block within one cycle). seq is assigned by the
-   * RTL per dynamic instruction, so a repeat of the same seq means the
-   * same execution and must be ignored, while a new seq is a genuinely
-   * new instruction -- even if it has the same pc/encoding (self-loop). */
-  static uint32_t last_seq = 0xffffffffu;
-  if (seq == last_seq) return;
-  last_seq = seq;
-
-  // Classify the current instruction before it can overwrite its base register.
-  const bool skip = inst_mmio(inst) || inst_cycle_csr(inst) || inst_ebreak(inst);
-
-  /* The first callback fires when the first instruction (at the reset
-   * vector) is fetched and about to execute; the DUT is still in its
-   * reset state and REF was already initialized to the same state, just
-   * resync it. */
-  if (first_step) {
-    first_step = false;
-    if (pc != FLASH_BASE) {
-      fprintf(stderr, "difftest: expected reset PC 0x%08x, got 0x%08x\n", FLASH_BASE, pc);
-      fail = true;
-      fail_pc = pc;
-      ebreak_flag = true;
+  diff_cpu_state ref = {};
+  ref_difftest_regcpy(&ref, DIFFTEST_TO_DUT);
+  if (ref.pc != pc) {
+    fprintf(stderr, "difftest: expected commit PC 0x%08x, got 0x%08x\n", ref.pc, pc);
+  } else {
+    diff_cpu_state dut = dut_state(next_pc);
+    if (cause >= 0) {
+      if (cause == 11) ref_difftest_exec(1);
+      else ref_difftest_raise_intr(static_cast<uint32_t>(cause));
+    } else if (inst_mmio(inst, addr) || inst_cycle_csr(inst) || inst == 0x00100073u) {
+      ref_difftest_regcpy(&dut, DIFFTEST_TO_REF);
       return;
+    } else {
+      ref_difftest_exec(1);
     }
-    difftest_skip(pc);
-    prev_skip = skip;
-    return;
+
+    ref_difftest_regcpy(&ref, DIFFTEST_TO_DUT);
+    int reg = 0;
+    while (reg < 32 && ref.gpr[reg] == dut.gpr[reg]) ++reg;
+    if (reg == 32 && ref.pc == dut.pc) return;
+    if (reg != 32)
+      fprintf(stderr, "difftest: PC 0x%08x, %s REF = 0x%08x DUT = 0x%08x\n",
+              pc, reg_names[reg], ref.gpr[reg], dut.gpr[reg]);
+    if (ref.pc != dut.pc)
+      fprintf(stderr, "difftest: PC 0x%08x, next PC REF = 0x%08x DUT = 0x%08x\n",
+              pc, ref.pc, dut.pc);
   }
 
-  if (prev_skip) {
-    /* Device/CSR/halt: do not execute it in REF, just absorb the DUT state
-     * (which already includes its register effects). */
-    difftest_skip(pc);
-    prev_skip = skip;
-    return;
-  }
-
-  ref_difftest_exec(1);
-
-  static diff_cpu_state ref_state;
-  ref_difftest_regcpy(&ref_state, DIFFTEST_TO_DUT);
-
-  bool mismatch = false;
-  for (int i = 0; i < 16; i++) {
-    if (ref_state.gpr[i] != gpr[i]) {
-      printf("difftest: %s is different after instruction at pc = 0x%08x\n",
-          reg_names[i], pc);
-      printf("  REF  = 0x%08x\n  DUT  = 0x%08x\n",
-          ref_state.gpr[i], gpr[i]);
-      mismatch = true;
-      break;
-    }
-  }
-  if (!mismatch) {
-    for (int i = 16; i < 32; i++) {
-      if (ref_state.gpr[i] != 0) {
-        printf("difftest: %s is different after instruction at pc = 0x%08x\n",
-            reg_names[i], pc);
-        printf("  REF  = 0x%08x\n  DUT  = 0x00000000\n", ref_state.gpr[i]);
-        mismatch = true;
-        break;
-      }
-    }
-  }
-  if (!mismatch && ref_state.pc != pc) {
-    printf("difftest: pc is different after instruction at pc = 0x%08x\n", pc);
-    printf("  REF  = 0x%08x\n  DUT  = 0x%08x\n", ref_state.pc, pc);
-    mismatch = true;
-  }
-
-  if (mismatch) {
-    fail = true;
-    fail_pc = pc;
-    ebreak_flag = true;
-  }
-
-  prev_skip = skip;
+  fail = true;
+  fail_pc = pc;
+  ebreak_flag = true;
 }

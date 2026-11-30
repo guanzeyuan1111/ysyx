@@ -116,17 +116,25 @@ module ysyx_23112027_xbar (
   wire tgt1 = is_clint(m1_araddr);
   wire tgtw = is_clint(m1_awaddr);
 
-  reg clint_busy, clint_src;
-  reg ext_busy,   ext_src;
+  reg clint_busy, clint_src, clint_ar_locked;
+  reg ext_busy, ext_src, ext_ar_locked;
 
   wire ifu_req_clint = m0_arvalid &&  tgt0;
   wire lsu_req_clint = m1_arvalid &&  tgt1;
   wire ifu_req_ext   = m0_arvalid && ~tgt0;
   wire lsu_req_ext   = m1_arvalid && ~tgt1;
-  wire grant_ifu_clint = ~clint_busy && ifu_req_clint;
-  wire grant_lsu_clint = ~clint_busy && lsu_req_clint && ~ifu_req_clint;
-  wire grant_ifu_ext   = ~ext_busy   && ifu_req_ext;
-  wire grant_lsu_ext   = ~ext_busy   && lsu_req_ext && ~ifu_req_ext;
+
+  // Prefer the older data access when both request at once. Once offered,
+  // keep the selected master until the target accepts AR, then route R
+  // from that target back to this master until the final beat.
+  wire grant_ifu_clint = !clint_busy && ifu_req_clint &&
+                         (clint_ar_locked ? !clint_src : !lsu_req_clint);
+  wire grant_lsu_clint = !clint_busy && lsu_req_clint &&
+                         (!clint_ar_locked || clint_src);
+  wire grant_ifu_ext = !ext_busy && ifu_req_ext &&
+                       (ext_ar_locked ? !ext_src : !lsu_req_ext);
+  wire grant_lsu_ext = !ext_busy && lsu_req_ext &&
+                       (!ext_ar_locked || ext_src);
 
   assign s0_arvalid   = grant_ifu_clint || grant_lsu_clint;
   assign s0_araddr    = grant_ifu_clint ? m0_araddr : m1_araddr;
@@ -204,25 +212,27 @@ module ysyx_23112027_xbar (
 
   always @(posedge clk) begin
     if (rst) begin
-      clint_busy <= 1'b0; clint_src <= 1'b0;
-      ext_busy   <= 1'b0; ext_src   <= 1'b0;
+      clint_busy      <= 1'b0;
+      clint_src       <= 1'b0;
+      clint_ar_locked <= 1'b0;
+      ext_busy        <= 1'b0;
+      ext_src         <= 1'b0;
+      ext_ar_locked   <= 1'b0;
     end else begin
       if (clint_busy) begin
         if (s0_rvalid && s0_rready && s0_rlast) clint_busy <= 1'b0;
-      end else if (grant_ifu_clint || grant_lsu_clint) begin
-        if (s0_arready) begin
-          clint_busy <= 1'b1;
-          clint_src  <= grant_ifu_clint ? 1'b0 : 1'b1;
-        end
+      end else if (s0_arvalid) begin
+        clint_src       <= grant_lsu_clint;
+        clint_ar_locked <= !s0_arready;
+        clint_busy      <= s0_arready;
       end
 
       if (ext_busy) begin
         if (s1_rvalid && s1_rready && s1_rlast) ext_busy <= 1'b0;
-      end else if (grant_ifu_ext || grant_lsu_ext) begin
-        if (s1_arready) begin
-          ext_busy <= 1'b1;
-          ext_src  <= grant_ifu_ext ? 1'b0 : 1'b1;
-        end
+      end else if (s1_arvalid) begin
+        ext_src       <= grant_lsu_ext;
+        ext_ar_locked <= !s1_arready;
+        ext_busy      <= s1_arready;
       end
     end
   end

@@ -5,6 +5,7 @@ YSYXSOC_HOME ?= $(abspath ../ysyxSoC)
 NVBOARD_HOME ?= $(abspath ../nvboard)
 NVBOARD ?= 0
 ICACHE ?= 1
+FORWARD ?= 1
 # Number of direct-mapped lines. Use a positive power of two.
 ICACHE_LINES ?= 16
 ICACHE_BLOCK_BYTES ?= 16
@@ -22,6 +23,9 @@ export NVBOARD_HOME
 endif
 ifneq ($(ICACHE):$(ICACHE_LINES):$(ICACHE_BLOCK_BYTES):$(ICACHE_SDRAM_BURST),1:16:16:1)
 BUILD_DIR := $(BUILD_DIR)/icache-$(ICACHE)-$(ICACHE_LINES)-$(ICACHE_BLOCK_BYTES)-$(ICACHE_SDRAM_BURST)
+endif
+ifneq ($(FORWARD),1)
+BUILD_DIR := $(BUILD_DIR)/forward-$(FORWARD)
 endif
 OBJ_DIR = $(BUILD_DIR)/obj_dir
 BIN = $(BUILD_DIR)/$(TOPNAME)
@@ -69,7 +73,7 @@ endif
 $(BIN): $(VSRCS) $(CSRCS) $(NVBOARD_ARCHIVE) Makefile
 	@rm -rf $(OBJ_DIR)
 	$(VERILATOR) $(VERILATOR_CFLAGS) $(VERILATOR_INC) \
-		+define+NPC_ICACHE_ENABLE=$(ICACHE) +define+NPC_ICACHE_LINES=$(ICACHE_LINES) \
+		+define+NPC_FORWARD=$(FORWARD) +define+NPC_ICACHE_ENABLE=$(ICACHE) +define+NPC_ICACHE_LINES=$(ICACHE_LINES) \
 		+define+NPC_ICACHE_BLOCK_BYTES=$(ICACHE_BLOCK_BYTES) +define+NPC_ICACHE_SDRAM_BURST=$(ICACHE_SDRAM_BURST) \
 		--top-module $(TOPNAME) $(VSRCS) $(CSRCS) \
 		$(addprefix -CFLAGS , $(CXXFLAGS)) -LDFLAGS "$(LDFLAGS)" \
@@ -83,6 +87,19 @@ run: $(BIN)
 	@test -n "$(PROG)" || { echo "Usage: make run PROG=<flash.bin>"; exit 1; }
 	@$(BIN) --flash "$(PROG)" $(RUN_FLAGS)
 
+CROSS_COMPILE ?= riscv64-linux-gnu-
+JYD_TEST = $(BUILD_DIR)/jyd-pipeline
+
+$(JYD_TEST).elf: tests/jyd-pipeline.S
+	$(CROSS_COMPILE)gcc -march=rv32e_zicsr_zifencei -mabi=ilp32e -nostdlib -static \
+		-Wl,--build-id=none,-Ttext=0x30000000 -o $@ $<
+
+$(JYD_TEST).bin: $(JYD_TEST).elf
+	$(CROSS_COMPILE)objcopy -O binary -j .text $< $@
+
+test-jyd: $(BIN) $(JYD_TEST).bin
+	$(BIN) --flash $(JYD_TEST).bin $(RUN_FLAGS)
+
 commit:
 	git add .
 	git commit -m "sim RTL"
@@ -90,4 +107,4 @@ commit:
 clean:
 	rm -rf $(BUILD_DIR)
 
-.PHONY: default all clean run commit
+.PHONY: default all clean run test-jyd commit

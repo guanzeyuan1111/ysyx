@@ -120,7 +120,7 @@ module ysyx_23112027_icache #(
 `endif
 
   always @(posedge clk) begin
-    // FENCE.I commits while the IFU is executing, with no refill in flight.
+    // The IFU invalidates once the pending refill has drained.
     if (rst || invalidate) begin
       state <= S_IDLE;
       pending_addr <= 32'b0;

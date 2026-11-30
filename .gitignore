@@ -7,10 +7,14 @@
 !/navy-apps/*
 !/npc/*
 !/cachesim/*
+!/branchsim/*
+/branchsim/build/
+/branchsim/__pycache__/
 /cachesim/build/
 /cachesim/__pycache__/
 !Makefile
 !README.md
+!/README.en.md
 !.gitignore
 !init.sh
 /fceux-am

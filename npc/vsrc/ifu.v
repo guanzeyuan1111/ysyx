@@ -20,9 +20,10 @@ module ysyx_23112027_ifu #(
   input  clk,
   input  rst,
 
-  input  commit_ok,
-  input  fence_i_commit,
-  input  [31:0] next_pc,
+  input         instr_ready,
+  input         redirect,
+  input         fence_i_commit,
+  input  [31:0] redirect_pc,
 
   output [31:0] m_araddr,
   output  [3:0] m_arid,
@@ -41,37 +42,53 @@ module ysyx_23112027_ifu #(
   output [31:0] pc,
   output [31:0] instruction,
   output        instr_valid,
-  output        decerr
+  output [1:0]  fetch_fault
 `ifdef VERILATOR
+  , output      perf_waiting
   , output      perf_fetched
   , output      perf_icache_hit
   , output      perf_icache_miss
   , output      perf_icache_bypass
 `endif
 );
-  localparam S_FETCH  = 2'd0;
-  localparam S_WAIT_R = 2'd1;
-  localparam S_EXEC   = 2'd2;
   localparam [31:0] RESET_PC = 32'h30000000;
 
-  reg [1:0]  state;
-  reg [31:0] pc_reg;
-  reg [31:0] instr_reg;
+  reg [31:0] fetch_pc, pending_pc;
+  reg        pending, discard_pending, invalidate_pending;
+  reg [31:0] pc_reg, instr_reg;
+  reg [1:0]  fault_reg;
+  reg        valid;
 
   assign pc          = pc_reg;
   assign instruction = instr_reg;
-  assign instr_valid = (state == S_EXEC);
+  assign instr_valid = valid;
+  assign fetch_fault = fault_reg;
 
-  wire req_valid = !rst && (state == S_FETCH);
+  wire consume = valid && instr_ready;
+  wire issue = !rst && !redirect && !invalidate_pending && !pending &&
+               (!valid || consume);
+  wire misaligned = issue && (fetch_pc[1:0] != 2'b00);
+  // The SoC maps executable memory separately from MMIO. Speculative fetch
+  // must never read a peripheral register or consume its side effects.
+  wire executable = fetch_pc[31:28] == 4'h3 ||   // Flash XIP
+                    fetch_pc[31:25] == 7'h50 ||  // SDRAM
+                    fetch_pc[31:22] == 10'h200 || // PSRAM
+                    fetch_pc[31:13] == 19'h07800 || // SRAM
+                    fetch_pc[31:12] == 20'h20000;   // MROM
+  wire local_fault = misaligned || (issue && !executable);
+  wire req_valid = issue && !local_fault;
   wire req_ready;
+  wire req_fire = req_valid && req_ready;
   wire resp_valid;
-  wire resp_ready = !rst && ((state == S_FETCH) || (state == S_WAIT_R));
   wire [31:0] resp_data;
   wire [1:0] resp_code;
-  wire fetch_done = resp_valid && resp_ready;
 
-  assign decerr = fetch_done && (resp_code == 2'b11);
+  // A request reserves the output slot until its response comes back.
+  // Redirects leave accepted AXI traffic intact, including cache refills.
+  wire fetch_done = !rst && resp_valid;
+  wire invalidate = (fence_i_commit || invalidate_pending) && (!pending || fetch_done);
 `ifdef VERILATOR
+  assign perf_waiting = pending;
   assign perf_fetched = fetch_done;
 `endif
 
@@ -83,12 +100,12 @@ module ysyx_23112027_ifu #(
   ) icache (
     .clk(clk),
     .rst(rst),
-    .invalidate(fence_i_commit),
+    .invalidate(invalidate),
     .req_valid(req_valid),
     .req_ready(req_ready),
-    .req_addr(pc_reg),
+    .req_addr(fetch_pc),
     .resp_valid(resp_valid),
-    .resp_ready(resp_ready),
+    .resp_ready(1'b1),
     .resp_data(resp_data),
     .resp_code(resp_code),
     .m_araddr(m_araddr),
@@ -112,26 +129,44 @@ module ysyx_23112027_ifu #(
 
   always @(posedge clk) begin
     if (rst) begin
-      state     <= S_FETCH;
-      pc_reg    <= RESET_PC;
-      instr_reg <= 32'b0;
-    end else if (fetch_done) begin
-      instr_reg <= resp_data;
-      state <= S_EXEC;
+      fetch_pc <= RESET_PC;
+      pending <= 1'b0;
+      discard_pending <= 1'b0;
+      invalidate_pending <= 1'b0;
+      valid <= 1'b0;
     end else begin
-      case (state)
-        S_FETCH: begin
-          if (req_valid && req_ready) state <= S_WAIT_R;
+      if (consume) valid <= 1'b0;
+
+      if (req_fire || local_fault) fetch_pc <= fetch_pc + 32'd4;
+      if (req_fire && !fetch_done) begin
+        pending <= 1'b1;
+        pending_pc <= fetch_pc;
+      end
+      if (fetch_done) begin
+        pending <= 1'b0;
+        discard_pending <= 1'b0;
+        if (!discard_pending) begin
+          pc_reg <= pending ? pending_pc : fetch_pc;
+          instr_reg <= resp_data;
+          fault_reg <= resp_code[1] ? 2'd2 : 2'd0;
+          valid <= 1'b1;
         end
-        S_WAIT_R: begin end
-        S_EXEC: begin
-          if (commit_ok) begin
-            pc_reg <= next_pc;
-            state  <= S_FETCH;
-          end
-        end
-        default: state <= S_FETCH;
-      endcase
+      end
+      if (local_fault) begin
+        pc_reg <= fetch_pc;
+        instr_reg <= 32'b0;
+        fault_reg <= misaligned ? 2'd1 : 2'd2;
+        valid <= 1'b1;
+      end
+
+      if (invalidate) invalidate_pending <= 1'b0;
+      else if (fence_i_commit) invalidate_pending <= 1'b1;
+
+      if (redirect) begin
+        fetch_pc <= redirect_pc;
+        valid <= 1'b0;
+        if (pending && !fetch_done) discard_pending <= 1'b1;
+      end
     end
   end
 endmodule

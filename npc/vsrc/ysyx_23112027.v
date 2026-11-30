@@ -63,52 +63,13 @@ module ysyx_23112027 (
   output  [1:0] io_slave_rresp,
   output        io_slave_rlast
 );
-  import "DPI-C" function void ebreak(input int a0, input int pc);
-  import "DPI-C" function void trace_inst(input int pc, input int inst, input int seq);
-  import "DPI-C" function void axi_decerr(input int pc, input int addr);
-
-  wire [31:0] instruction, pc, next_pc;
-  wire  [3:0] rs1_addr, rs2_addr, rd_addr;
-  wire [31:0] rs1_data, rs2_data;
-  wire [31:0] rs1_val,  rs2_val;
-  wire [31:0] imm;
-  wire        reg_write, alu_src_imm, alu_src_pc;
-  wire  [3:0] alu_op;
+  wire [31:0] instruction, pc, redirect_pc;
+  wire        instr_valid, instr_ready, redirect, fence_i_commit;
+  wire [1:0]  fetch_fault;
   wire        mem_read, mem_write, mem_signed;
-  wire  [1:0] mem_width;
-  wire  [1:0] wb_sel;
-  wire  [2:0] br_type;
-  wire        branch, jump, jal, br_taken;
-  wire        is_ebreak, is_ecall, is_mret;
-  wire        is_fence_i;
-  wire [11:0] csr_addr;
-  wire        csr_we, csr_rs;
-  wire [31:0] alu_result, mem_rdata;
-  wire [31:0] csr_rdata;
-  wire [31:0] mtvec, mepc;
-  wire [31:0] reg_wdata;
-  wire  [3:0] reg_waddr;
-  wire        reg_wen;
-  wire [31:0] a0;
-
-  wire        instr_valid;
-  wire        lsu_done;
-  wire        lsu_decerr;
-  wire        is_mem = mem_read | mem_write;
-  wire        commit_ok = instr_valid && (~is_mem || lsu_done);
-  wire        rf_wen = reg_wen && commit_ok;
-  wire        csr_we_eff = csr_we && instr_valid;
-  wire        ecall_eff  = is_ecall && instr_valid;
-
-  /* Sequence number of the dynamic instruction currently in execution;
-   * incremented once per committed instruction so that software can tell
-   * a re-evaluation/stall of the same instruction from a new execution
-   * of the same static instruction (e.g. a self-loop). */
-  reg [31:0] instr_seq;
-  always @(posedge clock) begin
-    if (reset) instr_seq <= 32'b0;
-    else if (commit_ok) instr_seq <= instr_seq + 32'd1;
-  end
+  wire [1:0]  mem_width;
+  wire [31:0] mem_addr, mem_wdata, mem_rdata;
+  wire        lsu_done, lsu_error;
 
   wire [31:0] ifu_araddr;
   wire  [3:0] ifu_arid;
@@ -121,9 +82,8 @@ module ysyx_23112027 (
   wire        ifu_rlast;
   wire  [3:0] ifu_rid;
   wire  [1:0] ifu_rresp;
-  wire        ifu_decerr;
 `ifdef VERILATOR
-  wire        perf_fetched;
+  wire        perf_fetched, perf_fetch_pending;
   wire        perf_icache_hit, perf_icache_miss, perf_icache_bypass;
 `endif
 
@@ -246,9 +206,10 @@ module ysyx_23112027 (
   ysyx_23112027_ifu ifu (
     .clk(clock),
     .rst(reset),
-    .commit_ok(commit_ok),
-    .fence_i_commit(commit_ok && is_fence_i),
-    .next_pc(next_pc),
+    .instr_ready(instr_ready),
+    .redirect(redirect),
+    .fence_i_commit(fence_i_commit),
+    .redirect_pc(redirect_pc),
     .m_araddr(ifu_araddr),
     .m_arid(ifu_arid),
     .m_arlen(ifu_arlen),
@@ -265,8 +226,9 @@ module ysyx_23112027 (
     .pc(pc),
     .instruction(instruction),
     .instr_valid(instr_valid),
-    .decerr(ifu_decerr)
+    .fetch_fault(fetch_fault)
 `ifdef VERILATOR
+    , .perf_waiting(perf_fetch_pending)
     , .perf_fetched(perf_fetched)
     , .perf_icache_hit(perf_icache_hit)
     , .perf_icache_miss(perf_icache_miss)
@@ -411,80 +373,39 @@ module ysyx_23112027 (
     .s_bid(c_bid)
   );
 
-  ysyx_23112027_regfile #(
-    .ADDR_WIDTH(4),
-    .DATA_WIDTH(32)
-  ) rf (
-    .clk(clock),
-    .wdata(reg_wdata),
-    .waddr(reg_waddr),
-    .wen(rf_wen),
-    .raddr1(rs1_addr),
-    .raddr2(rs2_addr),
-    .rdata1(rs1_data),
-    .rdata2(rs2_data),
-    .a0(a0)
-  );
-
-  ysyx_23112027_idu idu (
-    .instruction(instruction),
-    .rs1_addr(rs1_addr),
-    .rs2_addr(rs2_addr),
-    .rs1_data(rs1_data),
-    .rs2_data(rs2_data),
-    .rs1_val(rs1_val),
-    .rs2_val(rs2_val),
-    .imm(imm),
-    .rd_addr(rd_addr),
-    .reg_write(reg_write),
-    .alu_op(alu_op),
-    .alu_src_imm(alu_src_imm),
-    .alu_src_pc(alu_src_pc),
-    .mem_read(mem_read),
-    .mem_write(mem_write),
-    .mem_width(mem_width),
-    .mem_signed(mem_signed),
-    .wb_sel(wb_sel),
-    .br_type(br_type),
-    .branch(branch),
-    .jump(jump),
-    .jal(jal),
-    .ebreak(is_ebreak),
-    .ecall(is_ecall),
-    .mret(is_mret),
-    .fence_i(is_fence_i),
-    .csr_addr(csr_addr),
-    .csr_we(csr_we),
-    .csr_rs(csr_rs)
 `ifdef VERILATOR
-    , .perf_decode_class(perf_decode_class)
+  wire perf_id_issue, perf_ex_issue, perf_commit, perf_trap;
+  wire perf_raw_wait, perf_mem_wait, perf_redirect;
+  wire [2:0] perf_id_class, perf_wb_class;
 `endif
-  );
 
-  ysyx_23112027_exu exu (
-    .rs1_val(rs1_val),
-    .rs2_val(rs2_val),
-    .imm(imm),
-    .pc(pc),
-    .alu_op(alu_op),
-    .alu_src_imm(alu_src_imm),
-    .alu_src_pc(alu_src_pc),
-    .branch(branch),
-    .br_type(br_type),
-    .alu_result(alu_result),
-    .br_taken(br_taken)
+  ysyx_23112027_core core (
+    .clk(clock), .reset(reset),
+    .if_valid(instr_valid), .if_pc(pc), .if_inst(instruction), .if_fault(fetch_fault),
+    .if_ready(instr_ready), .redirect(redirect), .redirect_pc(redirect_pc),
+    .fence_i_commit(fence_i_commit),
+    .mem_read(mem_read), .mem_write(mem_write), .mem_signed(mem_signed),
+    .mem_width(mem_width), .mem_addr(mem_addr), .mem_wdata(mem_wdata),
+    .mem_done(lsu_done), .mem_error(lsu_error), .mem_rdata(mem_rdata)
+`ifdef VERILATOR
+    , .perf_id_issue(perf_id_issue), .perf_ex_issue(perf_ex_issue)
+    , .perf_commit(perf_commit), .perf_trap(perf_trap)
+    , .perf_raw_wait(perf_raw_wait), .perf_mem_wait(perf_mem_wait)
+    , .perf_redirect(perf_redirect)
+    , .perf_id_class(perf_id_class), .perf_wb_class(perf_wb_class)
+`endif
   );
 
   ysyx_23112027_lsu lsu (
     .clk(clock),
     .rst(reset),
-    .addr(alu_result),
-    .wdata(rs2_val),
+    .addr(mem_addr),
+    .wdata(mem_wdata),
     .mem_read(mem_read),
     .mem_write(mem_write),
     .mem_width(mem_width),
     .mem_signed(mem_signed),
-    .instr_valid(instr_valid),
+    .instr_valid(mem_read || mem_write),
     .mem_rdata(mem_rdata),
     .lsu_done(lsu_done),
     .m_araddr(lsu_araddr),
@@ -516,115 +437,33 @@ module ysyx_23112027 (
     .m_bvalid(lsu_bvalid),
     .m_bid(lsu_bid),
     .m_bresp(lsu_bresp),
-    .decerr(lsu_decerr)
+    .access_error(lsu_error)
   );
-
-  ysyx_23112027_wbu wbu (
-    .alu_result(alu_result),
-    .mem_rdata(mem_rdata),
-    .csr_rdata(csr_rdata),
-    .pc(pc),
-    .reg_write(reg_write),
-    .wb_sel(wb_sel),
-    .br_taken(br_taken),
-    .jump(jump),
-    .jal(jal),
-    .is_ecall(is_ecall),
-    .is_mret(is_mret),
-    .mtvec(mtvec),
-    .mepc(mepc),
-    .rd_addr(rd_addr),
-    .reg_wdata(reg_wdata),
-    .reg_waddr(reg_waddr),
-    .reg_wen(reg_wen),
-    .next_pc(next_pc)
-  );
-
-  ysyx_23112027_csr csr (
-    .clk(clock),
-    .rst(reset),
-    .csr_addr(csr_addr),
-    .rs1_val(rs1_val),
-    .csr_we(csr_we_eff),
-    .csr_rs(csr_rs),
-    .pc(pc),
-    .is_ecall(ecall_eff),
-    .csr_rdata(csr_rdata),
-    .mtvec(mtvec),
-    .mepc(mepc)
-  );
-
-  always @(*) begin
-    if (!reset) begin
-      if (instr_valid) trace_inst(pc, instruction, instr_seq);
-      if (instr_valid && lsu_decerr) axi_decerr(pc, alu_result);
-      if (ifu_decerr) axi_decerr(pc, pc);
-    end
-  end
-
-  // Stop after the terminating instruction's commit edge has been sampled.
-  always @(posedge clock) begin
-    if (!reset && commit_ok && is_ebreak) ebreak(a0, pc);
-  end
 
 `ifdef VERILATOR
   import "DPI-C" function void npc_perf_sample(
-    input int unsigned ifu_phase, input bit decoded, input int unsigned decode_class,
-    input bit executed, input bit load_data, input bit store_response,
-    input bit lsu_request_phase, input bit lsu_response_phase,
-    input bit committed, input bit icache_hit, input bit icache_miss,
-    input bit icache_bypass, input int unsigned ifu_ar_beats,
-    input bit ifu_r_beat
+    input bit fetched, input bit fetch_pending,
+    input bit icache_hit, input bit icache_miss, input bit icache_bypass,
+    input bit ifu_arvalid, input bit ifu_arready, input int unsigned ifu_ar_beats,
+    input bit ifu_r_beat,
+    input bit decoded, input int unsigned decode_class, input bit executed,
+    input bit committed, input int unsigned commit_class, input bit trap,
+    input bit raw_wait, input bit mem_wait, input bit redirected,
+    input bit load_data, input bit store_response,
+    input bit lsu_request, input bit lsu_response
   );
 
-  localparam [1:0] WB_ALU = 2'b00;
-  wire [2:0] perf_decode_class;
-  reg perf_prev_instr_valid;
-
-  wire perf_decoded = instr_valid && !perf_prev_instr_valid;
-  wire perf_load_data = lsu_rvalid && lsu_rready && lsu_rlast;
-  wire perf_store_response = lsu_bvalid && lsu_bready;
-  wire [31:0] perf_ifu_ar_beats = (ifu_arvalid && ifu_arready) ?
-                                  {24'b0, ifu_arlen} + 32'd1 : 32'd0;
-  wire perf_ifu_r_beat = ifu_rvalid && ifu_rready;
-  // The LSU enters its response phase after AR, or after both AW and W for stores.
-  wire perf_lsu_request_phase = lsu_arvalid || lsu_awvalid || lsu_wvalid;
-  wire perf_lsu_response_phase = lsu_rready || lsu_bready;
-
-  // Phase IDs match IfuPhase in csrc/perf.cpp. There is one phase per cycle.
-  localparam [2:0] PERF_IFU_FETCHED = 3'd0,
-                   PERF_IFU_AR_WAIT = 3'd1,
-                   PERF_IFU_AR_ACCEPTED = 3'd2,
-                   PERF_IFU_R_WAIT = 3'd3,
-                   PERF_IFU_LSU_WAIT = 3'd4,
-                   PERF_IFU_COMMIT = 3'd5,
-                   PERF_IFU_UNCLASSIFIED = 3'd6;
-  wire [2:0] perf_ifu_phase =
-      perf_fetched ? PERF_IFU_FETCHED :
-      ifu_arvalid  ? (ifu_arready ? PERF_IFU_AR_ACCEPTED : PERF_IFU_AR_WAIT) :
-      ifu_rready  ? PERF_IFU_R_WAIT :
-      commit_ok   ? PERF_IFU_COMMIT :
-      (instr_valid && is_mem) ? PERF_IFU_LSU_WAIT :
-                    PERF_IFU_UNCLASSIFIED;
-
-  // EXU is combinational. Count its result when the core accepts it:
-  // at the address handshake for memory, or at commit for ALU/control flow.
-  wire perf_executed = (lsu_arvalid && lsu_arready) ||
-                       (lsu_awvalid && lsu_awready) ||
-                       (commit_ok && ((reg_write && wb_sel == WB_ALU) ||
-                                      branch || jump || jal));
-
+  wire ifu_ar_fire = ifu_arvalid && ifu_arready;
   always @(posedge clock) begin
-    if (reset) begin
-      perf_prev_instr_valid <= 1'b0;
-    end else begin
-      perf_prev_instr_valid <= instr_valid;
-      npc_perf_sample({29'b0, perf_ifu_phase}, perf_decoded, {29'b0, perf_decode_class},
-                      perf_executed, perf_load_data, perf_store_response,
-                      perf_lsu_request_phase, perf_lsu_response_phase, commit_ok,
-                      perf_icache_hit, perf_icache_miss, perf_icache_bypass,
-                      perf_ifu_ar_beats, perf_ifu_r_beat);
-    end
+    if (!reset)
+      npc_perf_sample(perf_fetched, perf_fetch_pending, perf_icache_hit,
+                      perf_icache_miss, perf_icache_bypass,
+                      ifu_arvalid, ifu_arready, ifu_ar_fire ? {24'b0, ifu_arlen} + 32'd1 : 32'd0,
+                      ifu_rvalid && ifu_rready, perf_id_issue, {29'b0, perf_id_class}, perf_ex_issue,
+                      perf_commit, {29'b0, perf_wb_class}, perf_trap,
+                      perf_raw_wait, perf_mem_wait, perf_redirect,
+                      lsu_rvalid && lsu_rready && lsu_rlast, lsu_bvalid && lsu_bready,
+                      lsu_arvalid || lsu_awvalid || lsu_wvalid, lsu_rready || lsu_bready);
   end
 `endif
 endmodule

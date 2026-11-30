@@ -29,7 +29,7 @@ static uint8_t psram[PSRAM_SIZE];
 static uint8_t mrom[MROM_SIZE];
 static uint8_t flash[FLASH_SIZE];
 bool ebreak_flag = false;
-static bool decerr_flag = false;
+static bool unhandled_trap = false;
 static uint32_t halt_a0 = 0;
 static uint32_t halt_pc = 0;
 uint32_t gpr[16] = {0};
@@ -40,17 +40,15 @@ extern "C" void ebreak(int a0, int pc) {
   ebreak_flag = true;
 }
 
-extern "C" void axi_decerr(int pc, int addr) {
-  if (decerr_flag) return;
-  printf("\033[1;31mnpc: ADDRESS DECODE ERROR: access 0x%08x at pc = 0x%08x\033[0m\n",
-      (uint32_t)addr, (uint32_t)pc);
+extern "C" void npc_unhandled_trap(int pc, int cause, int addr) {
+  if (unhandled_trap) return;
+  printf("\033[1;31mnpc: unhandled exception %d at pc = 0x%08x", cause, (uint32_t)pc);
+  if (cause == 4 || cause == 5 || cause == 6 || cause == 7)
+    printf(" (data address 0x%08x)", (uint32_t)addr);
+  printf("\033[0m\n");
   fflush(stdout);
-  decerr_flag = true;
+  unhandled_trap = true;
   ebreak_flag = true;
-}
-
-extern "C" void set_gpr(int index, int value) {
-  if (index > 0 && index < 16) gpr[index] = (uint32_t)value;
 }
 
 extern "C" uint8_t psram_read(uint32_t addr) {
@@ -238,9 +236,9 @@ int main(int argc, char **argv) {
   nvboard_quit();
 #endif
 
-  perf_report(ebreak_flag && !decerr_flag && !difftest_failed());
+  perf_report(ebreak_flag && !unhandled_trap && !difftest_failed());
 
-  if (decerr_flag) {
+  if (unhandled_trap) {
     if (tfp != NULL) tfp->close();
     delete tfp;
     delete top;

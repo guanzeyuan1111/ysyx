@@ -66,16 +66,10 @@ static void disassemble(char *str, int size, uint32_t pc, uint32_t inst) {
   cs_free_dl(insn, count);
 }
 
-/* Fired by the RTL once per instruction, when it enters the execution
- * phase of the multi-cycle core (gated by instr_valid in top.v); pc and
- * inst stay stable for the whole execution window of that instruction.
- * seq is the RTL's per-instruction sequence number, used to tell a
- * re-evaluation/stall of the same dynamic instruction (same seq) from a
- * genuinely new instruction with the same pc/encoding (new seq). */
-extern "C" void trace_inst(int pc, int inst, int seq) {
-  static int last_seq = -1;
-  if (seq == last_seq) return;
-  last_seq = seq;
+extern uint32_t gpr[16];
+
+extern "C" void npc_commit(int pc, int inst, int next_pc, int addr, int rd, int value, int cause) {
+  if (rd > 0 && rd < 16) gpr[rd] = static_cast<uint32_t>(value);
 
   if (itrace_on) {
     uint32_t uinst = (uint32_t)inst;
@@ -90,7 +84,7 @@ extern "C" void trace_inst(int pc, int inst, int seq) {
       printf("0x%08x: %08x\n", (uint32_t)pc, uinst);
     }
 
-    if (ftrace_on) {
+    if (ftrace_on && cause < 0) {
       uint32_t opcode = uinst & 0x7f;
       if (opcode == 0x6f) {  // jal
         int32_t imm = ((uinst & 0x80000000) ? 0xfff00000 : 0)
@@ -104,5 +98,5 @@ extern "C" void trace_inst(int pc, int inst, int seq) {
     }
   }
 
-  difftest_step((uint32_t)pc, (uint32_t)inst, (uint32_t)seq);
+  difftest_step((uint32_t)pc, (uint32_t)inst, (uint32_t)next_pc, (uint32_t)addr, cause);
 }

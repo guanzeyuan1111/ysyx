@@ -37,6 +37,12 @@ static uint8_t mrom[MROM_SIZE] PG_ALIGN = {};
 static uint8_t sram[SRAM_SIZE] PG_ALIGN = {};
 static uint8_t flash[FLASH_SIZE] PG_ALIGN = {};
 
+#if defined(CONFIG_ISA_riscv) && defined(CONFIG_TARGET_SHARE)
+#define SDRAM_BASE 0xa0000000u
+#define SDRAM_SIZE 0x02000000u
+static uint8_t sdram[SDRAM_SIZE] PG_ALIGN = {};
+#endif
+
 static inline bool in_mrom(paddr_t addr) { return addr - MROM_BASE < MROM_SIZE; }
 static inline bool in_sram(paddr_t addr) { return addr - SRAM_BASE < SRAM_SIZE; }
 static inline bool in_flash(paddr_t addr) { return addr - FLASH_BASE < FLASH_WINDOW_SIZE; }
@@ -45,6 +51,9 @@ uint8_t* guest_to_host(paddr_t paddr) {
   if (in_pmem(paddr)) return pmem + paddr - CONFIG_MBASE;
   if (in_mrom(paddr)) return mrom + paddr - MROM_BASE;
   if (in_sram(paddr)) return sram + paddr - SRAM_BASE;
+#if defined(CONFIG_ISA_riscv) && defined(CONFIG_TARGET_SHARE)
+  if (paddr - SDRAM_BASE < SDRAM_SIZE) return sdram + paddr - SDRAM_BASE;
+#endif
   // XIP uses a 24-bit chip address within the larger SoC window.
   if (in_flash(paddr)) return flash + ((paddr - FLASH_BASE) & (FLASH_SIZE - 1));
   return NULL;

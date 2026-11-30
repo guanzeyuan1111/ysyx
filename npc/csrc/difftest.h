@@ -13,7 +13,7 @@ struct diff_cpu_state {
 };
 
 bool difftest_init(uint8_t *flash, size_t flash_size, uint8_t *psram, size_t psram_size);
-void difftest_step(uint32_t pc, uint32_t inst, uint32_t seq);
+void difftest_step(uint32_t pc, uint32_t inst, uint32_t next_pc, uint32_t addr, int cause);
 bool difftest_failed(void);
 uint32_t difftest_fail_pc(void);
 

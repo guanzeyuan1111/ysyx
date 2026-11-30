@@ -2,11 +2,11 @@ module ysyx_23112027_csr (
   input  clk,
   input  rst,
   input  [11:0] csr_addr,
-  input  [31:0] rs1_val,
+  input  [31:0] csr_wdata,
   input         csr_we,
-  input         csr_rs,
-  input  [31:0] pc,
-  input         is_ecall,
+  input         trap,
+  input  [31:0] trap_pc,
+  input  [3:0]  trap_cause,
   output [31:0] csr_rdata,
   output reg [31:0] mtvec,
   output reg [31:0] mepc
@@ -25,8 +25,6 @@ module ysyx_23112027_csr (
                      (csr_addr == 12'hf12) ? 32'h0160a95b :
                                              32'b0;
 
-  wire [31:0] csr_wdata = csr_rs ? (csr_rdata | rs1_val) : rs1_val;
-
   always @(posedge clk) begin
     if (rst) begin
       mstatus <= 32'h1800;
@@ -42,12 +40,15 @@ module ysyx_23112027_csr (
           12'h305: mtvec   <= csr_wdata;
           12'h341: mepc    <= csr_wdata;
           12'h342: mcause  <= csr_wdata;
+          12'hb00: mcycle[31:0]  <= csr_wdata;
+          12'hb80: mcycle[63:32] <= csr_wdata;
           default: ;
         endcase
       end
-      if (is_ecall) begin
-        mepc   <= pc;
-        mcause <= 32'd11;
+      if (trap) begin
+        mepc    <= trap_pc;
+        mcause  <= {28'b0, trap_cause};
+        mstatus <= 32'h1800;
       end
     end
   end

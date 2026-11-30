@@ -44,7 +44,7 @@ module ysyx_23112027_lsu (
   input   [3:0] m_bid,
   input   [1:0] m_bresp,
 
-  output        decerr
+  output        access_error
 );
   localparam S_IDLE   = 2'd0;
   localparam S_R_WAIT = 2'd1;
@@ -133,8 +133,8 @@ module ysyx_23112027_lsu (
   assign lsu_done = ((state == S_R_WAIT) && m_rvalid && m_rlast) ||
                     ((state == S_B_WAIT) && m_bvalid);
 
-  assign decerr = ((state == S_R_WAIT) && m_rvalid && m_rlast && (m_rresp == 2'b11)) ||
-                  ((state == S_B_WAIT) && m_bvalid && (m_bresp == 2'b11));
+  assign access_error = ((state == S_R_WAIT) && m_rvalid && m_rlast && m_rresp[1]) ||
+                  ((state == S_B_WAIT) && m_bvalid && m_bresp[1]);
 
   always @(posedge clk) begin
     if (rst) begin
