@@ -1,71 +1,67 @@
-# RV32E 流水线处理器与 SoC · YSYX Workbench
+# RV32 流水线处理器与 SoC · YSYX Workbench
 
 **简体中文** · [English](README.en.md)
 
-一个从 **Verilog 微架构设计、SoC 集成和差分验证** 到 **性能分析与标准单元综合** 的处理器项目。将原多周期 NPC 改为五级顺序流水线，接入 ysyxSoC，通过 AbstractMachine 从 Flash 启动并在 SDRAM 执行裸机应用。 [一生一芯课程](https://ysyx.oscc.cc/docs/)
+一个「一生一芯」处理器设计项目，将原多周期 NPC 改为 Verilog 五级顺序流水线并接入 ysyxSoC。当前运行目标为 RV32E / ILP32E，系统通过 AbstractMachine 从 Flash 启动，将程序搬到 SDRAM 执行，支持运行裸机应用。RT-Thread 经同一启动链加载，已在 NPC 仿真中启动到串口 **MSH**。 [一生一芯课程](https://ysyx.oscc.cc/docs/)
+
+## 仓库结构
+
+| 目录 | 内容 |
+| --- | --- |
+| [`npc/vsrc/`](npc/vsrc/) | 处理器、I-cache、LSU、AXI 仲裁和 CLINT 的 RTL。 |
+| [`npc/csrc/`](npc/csrc/) · [`npc/tests/`](npc/tests/) | Verilator 仿真、DiffTest、指令跟踪、性能计数器和流水线定向测试。 |
+| [`nemu/`](nemu/) | RISC-V 指令解释器，作为 NPC 的 DiffTest 参考模型。 |
+| [`abstract-machine/`](abstract-machine/) | 裸机运行时、异常和设备接口，以及 ysyxSoC 的 Flash 启动和 SDRAM 链接布局。 |
+| [`rt-thread-am/`](rt-thread-am/bsp/abstract-machine/) | RT-Thread 的 AbstractMachine BSP，包括上下文切换与 UART 控制台。 |
+| [`cachesim/`](cachesim/) · [`branchsim/`](branchsim/) | 基于指令轨迹的 I-cache 参数回放和离线分支预测评估。 |
+| `am-kernels/` | 独立检出的 AM 测试和基准程序，包括 CPU 测试、AM API 测试和 MicroBench。 |
+| `ysyxSoC/` · `nvboard/` · `fceux-am/` | 独立检出的 SoC 互连与外设、虚拟板卡和 AM 应用。 |
 
 ## 处理器设计
 
 ```mermaid
 flowchart LR
-    IF["IF · 取指缓冲 / I-cache"] --> ID["ID · 译码 / 分支判定"]
+    IF["IF · 取指 / I-cache"] --> ID["ID · 译码 / 分支判定"]
     ID --> EX["EX · ALU / 地址生成"]
     EX --> MEM["MEM · LSU"]
     MEM --> WB["WB · 写回 / 退休"]
-    WB -.->|退休事件| REF["Verilator / NEMU DiffTest"]
+    EX -.-> FWD["Forwarding · 选择最近的写入"]
+    MEM -.-> FWD
+    WB -.-> FWD
+    FWD -.-> ID
     ID -.->|分支重定向| IF
-    IF <-->|缓存补行| AXI["共享 AXI 互连"]
-    MEM <-->|单拍 load / store| AXI
-    AXI <--> SOC["Flash / SRAM / SDRAM / MMIO"]
+    IF <-->|缓存补行| AXI["共享 AXI 读端口"]
+    MEM <-->|Load 请求| AXI
 ```
 
-- **流水线与冒险处理**。用各级 `valid/allowin` 握手传播背压。ID 从 EX、MEM、WB 选择最近一次写入的值，依赖的 load 结果未返回时暂停发射。分支在 ID 判定，错误路径的取指结果会被丢弃。 [流水线控制](npc/vsrc/core.v) · [译码](npc/vsrc/decode.v)
-- **AXI 访存与异常**。IFU 能保留已发出的补行事务直到完成。共享读端口会锁定已发出请求的仲裁结果。LSU 等待读写响应后放行，WB 提交同步异常和 CSR 更新。`fence.i` 在更老的 store 完成后冲刷年轻指令、使 I-cache 失效并重新取指。 [IFU](npc/vsrc/ifu.v) · [LSU](npc/vsrc/lsu.v) · [AXI 仲裁](npc/vsrc/xbar.v)
-- **系统集成**。默认 I-cache 为 16 行 × 16 B 的直接映射缓存，SDRAM 补行使用 4 拍 AXI burst。AM 启动链从 Flash `0x30000000` 进入，经 SRAM 搬运程序到 SDRAM `0xa0000000`。仓库还包含 RT-Thread 的 AbstractMachine BSP。 [SoC CPU 接口](npc/vsrc/ysyx_23112027.v) · [I-cache](npc/vsrc/icache.v) · [RT-Thread BSP](rt-thread-am/bsp/abstract-machine/)
+- **用 Forwarding 解决 RAW 数据冒险。** ID 对每个源操作数优先选择程序顺序中最近的写入，从 EX、MEM 或 WB 转发已就绪的结果。如果该结果来自尚未返回的 load，就暂停依赖指令，并通过级间握手传播背压。 [流水线控制](npc/vsrc/core.v)
+- **处理可变延迟和控制冒险。** IFU 顺序取指，ID 判定分支并重定向，IFU 收完在途 AXI 响应后丢弃旧路径的指令。LSU 保持单笔 load/store，收到读写响应后放行。WB 处理精确同步异常，`fence.i` 等待此前的 store 完成，再冲刷年轻指令、使 I-cache 失效并重新取指。 [译码](npc/vsrc/decode.v) · [IFU](npc/vsrc/ifu.v) · [LSU](npc/vsrc/lsu.v) · [AXI 仲裁](npc/vsrc/xbar.v)
 
 ## 验证方法
 
-| 方法 | 覆盖内容与结果 |
-| --- | --- |
-| **逐指令 DiffTest** | Verilator 将指令退休事件送入 NEMU 参考模型，对齐当前 PC，比较下一 PC 和通用寄存器。MMIO 和周期计数 CSR 读写按退休状态同步参考模型。 |
-| **定向汇编测试** | 覆盖转发优先级、可变延迟 load-use、分支冲刷、字节与半字访问、精确异常、`mret` 和自修改代码。临时关掉 `fence.i` 的流水线冲刷后，DiffTest 捕获了执行旧指令的错误。 |
-| **系统回归** | 37 项 CPU 测试、AM `yield` 的异常往返和 SDRAM 上的 MicroBench `test` 均通过 DiffTest。定向用例还覆盖了关闭 I-cache 和关闭转发的配置。 |
-
-[DiffTest 实现](npc/csrc/difftest.cpp) · [退休接口](npc/csrc/trace.cpp) · [流水线定向用例](npc/tests/jyd-pipeline.S)
+- **DiffTest**。Verilator 在 NPC 退休时驱动 NEMU 单步，对齐当前 PC，比较下一 PC 和通用寄存器。对 MMIO 和周期计数 CSR 的访问按 NPC 的退休状态同步。定向用例覆盖转发优先级、load-use、分支冲刷、窄访存、异常和 `mret`，并用自修改代码验证 `fence.i`。 [DiffTest 实现](npc/csrc/difftest.cpp) · [定向用例](npc/tests/jyd-pipeline.S)
+- **am-kernels**。用 `cpu-tests` 验证指令和访存的可观察结果，`am-tests` 提供 AM 设备接口和运行时集成用例，`alu-tests` 和 `klib-tests` 分别用于验证 ALU 和基础库函数。已验证的用例包括 37 项 CPU 测试、AM 的 UART 输出与 `yield` 异常返回，以及从 Flash 启动并在 SDRAM 运行的 MicroBench `test` 全部 10 个子测试。
 
 ## 性能计数器与优化
 
-同一份 MicroBench `test` 镜像，默认流水线从复位到退出提交了 **583,805** 条指令，用时 **10,431,062** 个仿真周期，IPC 为 **0.056**。从调用 `main()` 到退出的正文为 **4,147,963** 周期，IPC 为 **0.129**。正文周期比原多周期 NPC（`ea794db`）少 **5.8%**，全程少 **2.9%**。全程还包含两版各约 630 万周期的启动开销，主要来自逐字读取 Flash 搬运镜像。
+仿真记录周期数、退休指令数和 IPC，并统计 I-cache 命中与补行、IFU 等待、RAW 停顿和 LSU 请求到响应的延迟。按阶段观察这些事件，可以判断流水线是缺少指令、在等操作数，还是被访存挡住。各流水级可同时等待，因此计数器的占比可能重叠。 [性能计数器实现](npc/csrc/perf.cpp)
 
-| 计数器 | 默认流水线的实测与解读 |
+**当前瓶颈主要在内存系统。** 从复位算起，逐字读取 Flash 搬运镜像占用了大量周期。进入 MicroBench 正文后，I-cache 缺失补行和 SDRAM load/store 仍限制吞吐，IFU 与 LSU 还共享外部 AXI 读端口。将 I-cache 从 **256 B** 增至 **1 KiB** 后，MicroBench `test` 正文减少 **37.2%** 的仿真周期。
+
+| 工具 | 验证结果 |
 | --- | --- |
-| I-cache 命中与缺失延迟 | 全程命中率 **95.69%**，命中 **1 周期**，缺失平均 **65.42 周期**。减少补行次数对缩短取指等待最有效。 |
-| IFU 与 MEM 等待 | 正文中 IFU 等响应 **1,689,539 周期（40.7%）**，MEM 等事务完成 **2,194,537 周期（52.9%）**。其中 **508,806 周期**重叠，两项占比不能直接相加。 |
-| LSU 请求与响应延迟 | 正文 SDRAM load 平均 **38.27 周期**，从请求到握手 **8.71 周期**，握手后到数据返回 **29.56 周期**。两段计数分别反映取数前的排队与握手成本，以及响应路径的延迟。 |
+| [`cachesim`](cachesim/cachesim.py) | 回放退休 PC，扫描 I-cache 参数。在 **64 B、4 B 行、直接映射**的多周期 RTL 基准中，命中、缺失、旁路和指令数 **4 项计数全部一致**。当前流水线的 IFU 计数还包含被冲刷的取指，离线回放用于比较缓存配置。 |
+| [`branchsim`](branchsim/branchsim.py) | 用条件分支的机器码和后继 PC 评估 BTFN。MicroBench `test` 的全程准确率为 **79.87%**，正文准确率为 **78.37%**。 |
 
-[计数器实现](npc/csrc/perf.cpp)
+## NPC 综合与时序
 
-基于计数结果，对同一镜像扫描 I-cache 的行数和行大小。以下为从调用 `main()` 到退出的 RTL 仿真结果，各配置均通过 DiffTest。
+采用 Yosys 和 iEDA iSTA，在 Nangate45 典型角（1.10 V、25 °C）下综合并分析 **NPC 子系统 `ysyx_23112027`**。结果使用默认 **16 行 × 16 B** I-cache。
 
-| I-cache 配置 | 正文缺失次数 | 正文周期 | IPC | 相对默认配置节省周期 |
-| --- | ---: | ---: | ---: | ---: |
-| 16 行 × 16 B（默认） | 26,837 | 4,147,963 | 0.129 | — |
-| 32 行 × 16 B | 11,217 | 3,135,549 | 0.171 | 24.4% |
-| 16 行 × 32 B | 7,363 | 3,211,632 | 0.167 | 22.6% |
-| 64 行 × 16 B | 3,786 | 2,604,578 | 0.206 | **37.2%** |
+| 指标 | 结果 |
+| --- | ---: |
+| 映射标准单元 | 16,366 |
+| 标准单元面积 | **0.03348 mm²** |
+| 500 MHz 约束下的 setup WNS | **+0.430 ns** |
+| 布局前估算频率上限 | **约 636.8 MHz** |
 
-同为 512 B，32 行 × 16 B 的配置用时更少。将行大小增至 32 B 虽会降低缺失次数，平均补行延迟也从约 67 周期增至 112 周期。离线 `cachesim` 用退休 PC 扫描缓存参数，包含冲刷取指的周期成本由 RTL 仿真测量。`branchsim` 用分支机器码和后继 PC 评估 BTFN，在默认配置的正文中预测正确 **83,382 / 106,396** 次，准确率 **78.37%**。 [缓存回放](cachesim/cachesim.py) · [分支预测回放](branchsim/branchsim.py)
-
-## Nangate45 综合与静态时序分析
-
-使用 Yosys 进行标准单元映射，经 iEDA iSTA 做布局前静态时序分析。报表使用 Nangate45 典型工艺角（1.10 V、25 °C）、默认 16 行 × 16 B I-cache 和 500 MHz 目标时钟。两份网表均通过 Yosys 映射检查。
-
-| 顶层 | 映射标准单元 | 标准单元面积 | 500 MHz setup WNS |
-| --- | ---: | ---: | ---: |
-| NPC 子系统 `ysyx_23112027` | 16,366 | **0.03348 mm²** | **+0.430 ns** |
-| 芯片侧 SoC `ysyxSoCASIC` | 222,606 | **0.52258 mm²** | **−2,132.577 ns** |
-
-- **NPC 时序**。对同一份网表扫描时钟约束，636 MHz 通过，638 MHz 出现 setup 违例，估算上限约 **636.8 MHz**。最差路径从 ID 的指令位经转发选择、分支判定和取指握手，达到 I-cache 补行计数寄存器。这是典型角下、理想时钟且未提取布线寄生的布局前结果。
-- **SoC 时序**。整颗 SoC 使用快速映射。8 KiB 片上 SRAM 展开成触发器，最差路径经过未经高扇出修复的 SRAM 读选择网络，扇出为 **8,192**。该网表未满足 500 MHz，结果定位了 SRAM 实现及高扇出问题。MROM 内容和 VGA 帧缓冲作为宏接口保留，其面积和内部时序未计入。
-
-[综合与 STA 流程](https://github.com/OSCPU/yosys-sta)
+最差路径从 ID 指令寄存器出发，经转发选择、分支判定和取指握手，到 I-cache 补行计数寄存器。频率来自同一份综合网表的时钟约束扫描，采用理想时钟和布局前时序模型。 [综合与 STA 流程](https://github.com/OSCPU/yosys-sta)
